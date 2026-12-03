@@ -27,6 +27,11 @@ _LOGGER = logging.getLogger(__name__)
 _PAGE_OPERATIONS = {"pour": "manual_pour", "grind": "manual_grind"}
 _OPERATION_PAGES = {op: page for page, op in _PAGE_OPERATIONS.items()}
 
+# States that mean the machine needs the user (binary_sensor.problem). Each
+# clears on its own signal: water_shortage on its latch, no_beans/error when
+# the machine leaves that screen — so nothing here needs a separate clear.
+_PROBLEM_STATES = frozenset({"error", "no_beans", "water_shortage"})
+
 
 def _manual_running(s: DeviceStatus, op: str) -> bool:
     """Whether the machine is actively running this manual operation."""
@@ -393,7 +398,7 @@ class StateMixin:
                     # fall back to the persisted preference before
                     # MachineInfo arrives.
                     "mode": self.client._machine_mode() if s.serial_number else self._mode,
-                    "error": None,
+                    "error": state_str if state_str in _PROBLEM_STATES else None,
                     # Live readings from the machine's own knobs/heartbeat —
                     # see ble/client.py's RD_GRINDER_SIZE/SPEED/BREWER_MODE and
                     # RD_MachineInfo handling. live_grind_size: scoped to an
