@@ -520,12 +520,20 @@ pours:
 """
 
 
-def _options_recipes(entry: config_entries.ConfigEntry) -> dict[str, dict]:
-    """Return UI-managed recipes from entry.options (valid recipes only, no tombstones)."""
+def _options_recipes(entry: config_entries.ConfigEntry) -> dict[str, dict | None]:
+    """Return a copy of the UI-managed recipe store, tombstones (None) included.
+
+    Every caller writes this back to options, so dropping the tombstones
+    here would resurrect the YAML recipes they hide.
+    """
     raw = entry.options.get(CONF_RECIPES) or {}
     if not isinstance(raw, dict):
         return {}
-    return {k: v for k, v in raw.items() if v is not None}
+    return dict(raw)
+
+
+def _yaml_recipe_names(hass: HomeAssistant) -> set[str]:
+    return set(hass.data.get(DOMAIN, {}).get("yaml_recipes") or {})
 
 
 def _all_visible_recipes(
@@ -915,6 +923,10 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 for key in RECIPE_PROTECTED_FIELDS:
                     if key in original:
                         recipe[key] = original[key]
+                if recipe["name"] != self._editing and recipe["name"] in visible:
+                    errors["base"] = "recipe_exists"
+                    placeholders["error"] = recipe["name"]
+            if not errors:
                 # Allow rename — drop the old key from options, add under the
                 # new name.  If the original recipe lives in a lower layer
                 # (defaults / YAML) it wasn't in options to begin with, so the
@@ -924,6 +936,11 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
                 new_recipes = {
                     k: v for k, v in existing.items() if k != self._editing
                 }
+                if recipe["name"] != self._editing and self._editing in _yaml_recipe_names(
+                    self.hass
+                ):
+                    # Renaming a YAML recipe must not resurface it under the old name.
+                    new_recipes[self._editing] = None
                 new_recipes[recipe["name"]] = recipe
                 return self.async_create_entry(
                     title="",
@@ -969,11 +986,10 @@ class XBloomOptionsFlow(config_entries.OptionsFlow):
 
         name = user_input["recipe_name"]
         existing = _options_recipes(self._entry)
-        if name in existing:
-            # Options-owned recipe — remove it entirely.
-            del existing[name]
-        else:
-            # Default or YAML recipe — add a tombstone so it stays hidden.
+        existing.pop(name, None)
+        if name in _yaml_recipe_names(self.hass):
+            # A YAML recipe (or a local edit of one) — tombstone it so the
+            # YAML copy stays hidden.
             existing[name] = None
         return self.async_create_entry(
             title="",
