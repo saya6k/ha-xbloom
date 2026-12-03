@@ -155,6 +155,7 @@ class XBloomCoordinator(
         self.client: XBloomClient | None = None
         self._connect_lock = asyncio.Lock()
         self._machine_info_task: asyncio.Task | None = None
+        self._calibration_timeout_task: asyncio.Task | None = None
 
         # Cloud account (recipe sync) — entirely optional. The client is
         # always constructed (fetch_shared_recipe needs no login at all),

@@ -63,11 +63,20 @@ class AdvancedSettingsMixin:
             # the send took, or a retry would fire a duplicate
             # "grinder_calibration_started" event and schedule a second,
             # redundant 180s timeout fallback task.
-            await self._async_retry_while_sleeping(self.client.async_calibrate_grinder)
+            # A lambda, not the bound method: a wake can reconnect and
+            # replace self.client between attempts.
+            await self._async_retry_while_sleeping(
+                lambda: self.client.async_calibrate_grinder()  # noqa: PLW0108
+            )
             self.client.status.is_calibrating_grinder = True
             self.client._fire_event("notification", "grinder_calibration_started")
             await self.async_refresh()
-            self.hass.async_create_task(self._async_calibration_timeout_fallback())
+            # One timer per run: a previous run's timer firing during this
+            # one would end it early.
+            self._cancel_calibration_timeout()
+            self._calibration_timeout_task = self.hass.async_create_task(
+                self._async_calibration_timeout_fallback()
+            )
         except Exception as exc:
             _LOGGER.error("Calibrate grinder error: %s", exc)
             return False
@@ -82,10 +91,16 @@ class AdvancedSettingsMixin:
         flag (the common case) before this fires.
         """
         await asyncio.sleep(180)
-        if self.client.is_calibrating_grinder():
+        self._calibration_timeout_task = None
+        if self.client is not None and self.client.is_calibrating_grinder():
             self.client.status.is_calibrating_grinder = False
             self.client._fire_event("notification", "grinder_calibration_complete")
             await self.async_refresh()
+
+    def _cancel_calibration_timeout(self) -> None:
+        task, self._calibration_timeout_task = self._calibration_timeout_task, None
+        if task is not None and not task.done():
+            task.cancel()
 
     async def _async_refresh_advanced_settings(
         self, client: XBloomClient | None = None
