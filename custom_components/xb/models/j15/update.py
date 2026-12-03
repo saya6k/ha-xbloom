@@ -13,7 +13,6 @@ the version gates this same ``_firmware_build`` helper feeds for Easy Mode
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
 from homeassistant.config_entries import ConfigEntry
@@ -27,14 +26,6 @@ from ...entity import scope_unique_ids
 from .coordinator import XBloomCoordinator, _firmware_build
 
 _LOGGER = logging.getLogger(__name__)
-
-# xBloom ships firmware roughly every 2-4 months (see coordinator.py's
-# version-history comment) and this hits their production API, not a
-# dedicated status/CDN endpoint — there's no published rate limit, so
-# staying well under anything reasonable matters more than freshness.
-# Once a day is already far more responsive than needed.
-SCAN_INTERVAL = timedelta(hours=24)
-
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
@@ -53,7 +44,8 @@ class XBloomFirmwareUpdateEntity(CoordinatorEntity[XBloomCoordinator], UpdateEnt
 
     ``installed_version`` tracks the BLE coordinator (push updates, no
     polling needed for that half). The "what's the latest" half is a
-    separate, slow poll (``SCAN_INTERVAL`` above) against xBloom's cloud
+    separate, slow poll (``SCAN_INTERVAL`` in the platform module
+    ``custom_components/xb/update.py``) against xBloom's cloud
     API — enabled by setting ``_attr_should_poll = True`` alongside the
     coordinator subscription, so both update paths run independently.
     """
@@ -67,6 +59,11 @@ class XBloomFirmwareUpdateEntity(CoordinatorEntity[XBloomCoordinator], UpdateEnt
     def __init__(self, coordinator: XBloomCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
         self._latest: dict | None = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # The daily poll's first tick is a day away; check once now.
+        self.async_schedule_update_ha_state(force_refresh=True)
 
     @property
     def device_info(self) -> DeviceInfo:
