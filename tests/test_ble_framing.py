@@ -16,6 +16,7 @@ match, garbage length field) — see docs/en/protocol.md.
 """
 from __future__ import annotations
 
+import itertools
 import random
 import struct
 
@@ -162,3 +163,22 @@ def test_split_write_chunks_floor_on_tiny_mtu():
     assert b"".join(chunks) == data
     assert all(len(c) <= 20 for c in chunks)
     assert all(len(c) > 0 for c in chunks)
+
+
+def _noise_header(total_len: int) -> bytes:
+    # A coincidental 0x58 followed by a length field and a valid marker —
+    # passes every check except a sane minimum length.
+    return (
+        b"\x58\x00\x00\x00\x00"
+        + struct.pack("<I", total_len)
+        + bytes([framing.TYPE1_MARKER_BYTE])
+    )
+
+
+@pytest.mark.parametrize("total_len", [0, 1, 4, 5, 11])
+def test_iter_frames_skips_lengths_below_the_minimum_frame(total_len):
+    real = _response_frame(8105, struct.pack("<I", 42))
+    # islice caps the output: a zero length used to yield b"" forever
+    # without advancing, hanging the event loop.
+    frames = list(itertools.islice(framing.iter_frames(_noise_header(total_len) + real), 5))
+    assert frames == [real]

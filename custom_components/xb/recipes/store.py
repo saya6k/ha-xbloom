@@ -209,6 +209,7 @@ class RecipeStoreMixin:
     # _async_refresh_recipe_service_schemas.
     _RECIPE_SELECTOR_SERVICES = (
         "execute_recipe",
+        "execute_tea_recipe",
         "edit_recipe",
         "delete_recipe",
         "write_recipe_to_easy_slot",

@@ -42,13 +42,26 @@ class XBloomTareScaleTool(XBloomBaseTool):
             return unavailable
 
         try:
-            await self.coordinator.async_tare_scale()
+            ok = await self.coordinator.async_tare_scale()
         except Exception as exc:
             _LOGGER.exception("xbloom__tare_scale failed: %s", exc)
             return llm.ToolResult(
                 data={
                     "success": False,
                     "error": f"Tare failed: {exc!s}",
+                },
+                error=True,
+            )
+        if not ok:
+            # The coordinator logs and swallows BLE failures.
+            return llm.ToolResult(
+                data={
+                    "success": False,
+                    "error": "tare_failed",
+                    "instruction": (
+                        "Tell the user the xBloom did not respond, so "
+                        "the scale was not zeroed."
+                    ),
                 },
                 error=True,
             )

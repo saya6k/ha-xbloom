@@ -89,3 +89,15 @@ def test_vibration_pattern_and_cup_type_values():
     assert int(VibrationPattern.BOTH) == 3
     assert int(CupType.TEA) == 4
     assert int(PourPattern.SPIRAL) == 2
+
+
+def test_pour_step_accepts_room_temperature_constant():
+    # RECIPE_SCHEMA maps "RT" to 20 °C (the app's slider minimum), so a
+    # recipe pour at 20 must build, not crash at brew time.
+    assert PourStep(volume=50, temperature=20).temperature == 20
+
+
+@pytest.mark.parametrize("temperature", [19, 21, 39])
+def test_pour_step_still_rejects_other_low_temperatures(temperature):
+    with pytest.raises(ValueError):
+        PourStep(volume=50, temperature=temperature)

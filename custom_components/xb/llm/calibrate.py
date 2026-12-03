@@ -45,13 +45,26 @@ class XBloomCalibrateGrinderTool(XBloomBaseTool):
             return unavailable
 
         try:
-            await self.coordinator.async_calibrate_grinder()
+            ok = await self.coordinator.async_calibrate_grinder()
         except Exception as exc:
             _LOGGER.exception("xbloom__calibrate_grinder failed: %s", exc)
             return llm.ToolResult(
                 data={
                     "success": False,
                     "error": f"Calibration failed: {exc!s}",
+                },
+                error=True,
+            )
+        if not ok:
+            # The coordinator logs and swallows BLE failures.
+            return llm.ToolResult(
+                data={
+                    "success": False,
+                    "error": "calibrate_failed",
+                    "instruction": (
+                        "Tell the user the xBloom did not respond, so "
+                        "calibration did not start."
+                    ),
                 },
                 error=True,
             )

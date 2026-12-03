@@ -138,9 +138,13 @@ class PourStep:
             raise ValueError(
                 f"Flow rate {self.flow_rate} out of range (3.0-3.5)"
             )
-        if self.temperature != 0 and (self.temperature < 40 or self.temperature > 100):
+        # 20 is RT, the app's room-temperature constant (RECIPE_SCHEMA
+        # accepts it as "RT"); everything else below 40 stays rejected.
+        if self.temperature not in (0, 20) and (
+            self.temperature < 40 or self.temperature > 100
+        ):
             raise ValueError(
-                f"Temperature {self.temperature} out of range (40-100)"
+                f"Temperature {self.temperature} out of range (RT or 40-100)"
             )
         if self.volume < 0:
             raise ValueError("Volume must be non-negative")

@@ -295,8 +295,8 @@ class OperationsMixin:
         except Exception as exc:
             _LOGGER.error("Pause/resume error (state=%s): %s", state, exc)
 
-    async def async_cancel(self) -> None:
-        """Emergency stop all operations.
+    async def async_cancel(self) -> bool:
+        """Emergency stop all operations. Returns whether the stop was sent.
 
         Branches on ``_pod_prompt_active`` (2026-07-17, folded in from a
         separate ``button.dismiss_pod`` — logically the same "cancel"
@@ -347,7 +347,7 @@ class OperationsMixin:
 
         if not await self._async_ensure_connected():
             self.async_update_listeners()
-            return
+            return False
 
         # The armed quit and the pod-prompt dismissal are separate machine
         # screens that can both be up at once, and for an armed recipe they
@@ -385,6 +385,8 @@ class OperationsMixin:
                 await self.client.stop_recipe()
         except Exception as exc:
             _LOGGER.error("Cancel error: %s", exc)
+            return False
+        return True
 
     async def _async_verify_component_stop(self, component: str) -> None:
         """Outcome-based retry for a manual grind/pour stop (see the
@@ -410,8 +412,8 @@ class OperationsMixin:
         else:
             await self.client.brewer.stop()
 
-    async def async_tare_scale(self) -> None:
-        """Zero the scale (cmd 8500). See ``async_pour``'s docstring —
+    async def async_tare_scale(self) -> bool:
+        """Zero the scale (cmd 8500); returns whether it was sent. See ``async_pour``'s docstring —
         same sleep-retry wrapping.
 
         Works from ANY machine screen, not just the scale page
@@ -421,11 +423,13 @@ class OperationsMixin:
         afterwards, which the telemetry-driven ``standalone_scale`` state
         reflects automatically."""
         if not await self._async_ensure_connected():
-            return
+            return False
         try:
             await self._async_retry_while_sleeping(lambda: brewing.async_tare(self.client))
         except Exception as exc:
             _LOGGER.error("Tare error: %s", exc)
+            return False
+        return True
 
     async def async_enter_scale_mode(self) -> None:
         """Show the scale screen on the machine (cmd 8003) — the official
