@@ -230,7 +230,9 @@ def _build_coffee_recipe_payload(recipe: XBloomRecipe) -> bytes:
 
     grind_byte = recipe.grind_size & 0xFF
     total_water = sum(p.volume for p in recipe.pours)
-    dose = recipe.bean_weight
+    # The whole grams 8102 sends (_async_arm_coffee): 8001 carries no dose,
+    # so the firmware checks this byte against int(dose), not the float.
+    dose = int(recipe.bean_weight)
     ratio = (total_water / dose) if dose > 0 else 0
     # CEIL, never truncate (root-caused on hardware 2026-07-19): the firmware
     # reconstructs the expected total as dose × ratio_byte/10, and if that

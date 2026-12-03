@@ -1350,7 +1350,7 @@ class XBloomPanel extends HTMLElement {
   _recipeArt(r, cls = "art", image = null) {
     const tea = isTea(r) || /tea/i.test(String(r.cup_type || ""));
     if (image && SAFE_IMAGE.test(image)) {
-      return `<div class="${cls} photo" style="background-image:url('${image}')"></div>`;
+      return `<div class="${cls} photo" style="background-image:url('${esc(image)}')"></div>`;
     }
     const h = nameHue(r.name, tea);
     const figure = tea ? `${num(totalWater(r))}<small>ml</small>` : `${num(r.dose_g, 1)}<small>g</small>`;
@@ -1440,7 +1440,7 @@ class XBloomPanel extends HTMLElement {
     const image = SAFE_IMAGE.test(pod.image || "") ? pod.image : null;
     // The app tints the pod screen with the pod's own colour (theColor).
     const tint = POD_COLOR.test(pod.color || "") ? pod.color : null;
-    const style = [tint && `--pod:${tint}`, image && `background-image:url('${image}')`]
+    const style = [tint && `--pod:${tint}`, image && `background-image:url('${esc(image)}')`]
       .filter(Boolean).join(";");
     return image
       ? `<div class="${cls} photo pod-art" style="${style}"></div>`
@@ -1491,7 +1491,7 @@ class XBloomPanel extends HTMLElement {
           .map((r, i) => `<button class="${i === index ? "active" : ""}" data-action="pod-recipe" data-arg="${i}">${esc(r.name)}</button>`)
           .join("")}</div>` : ""}
         <button class="pod-row" data-action="toggle-bean" aria-expanded="${this._pods.bean}">
-          ${SAFE_IMAGE.test(pod.image || "") ? `<img class="pod-thumb" src="${pod.image}" alt="">` : ""}
+          ${SAFE_IMAGE.test(pod.image || "") ? `<img class="pod-thumb" src="${esc(pod.image)}" alt="">` : ""}
           <span class="pod-row-text">
             <b><span class="muted">xbloom｜</span>${esc(pod.name || pod.xid)}</b>
             <span class="muted small">${esc(pod.roaster || pod.origin || "")}</span>
@@ -1550,7 +1550,7 @@ class XBloomPanel extends HTMLElement {
           .map((s) => `<option value="${s}" ${c.sort === s ? "selected" : ""}>${this._t(`sort_${s}`)}</option>`)
           .join("")}</select>
       </div>
-      ${c.total != null && c.results?.length ? `<div class="muted small">${this._t("results", { n: c.total })}</div>` : ""}
+      ${c.total != null && c.results?.length ? `<div class="muted small">${this._t("results", { n: num(c.total) })}</div>` : ""}
       ${list}
       ${c.results?.length && c.page < c.totalPage
         ? `<button class="btn dashed" data-action="cloud-more" ${c.loading ? "disabled" : ""}>${this._t(c.loading ? "loading" : "load_more")}</button>`
@@ -1941,9 +1941,13 @@ class XBloomPanel extends HTMLElement {
     const m = this._machine;
     const modeState = this._st("select.mode");
     const coffee = m.recipes.filter((r) => !isTea(r)).sort((a, b) => a.name.localeCompare(b.name));
-    const level = (key, sensorKey, min, max, label) => {
-      const cur = Number(this._val(sensorKey));
-      const v = Number.isFinite(cur) ? cur : min;
+    // toLevel maps the machine's reading to the slider's level scale; the
+    // sensors report raw device values, not levels. A pour-radius level is
+    // relative to a per-device center from the cloud, which the panel
+    // doesn't have, so that slider starts in the middle.
+    const level = (key, toLevel, min, max, label) => {
+      const cur = toLevel();
+      const v = Number.isFinite(cur) ? Math.min(max, Math.max(min, Math.round(cur))) : min;
       return `
         <div class="adv-row">
           <label class="field wide"><span>${this._t(label)} <b data-range-out="adv-${key}">${v}</b></span>
@@ -2000,9 +2004,10 @@ class XBloomPanel extends HTMLElement {
       ${this._has("advanced_settings") ? `
       <section class="card">
         <h2>${this._t("advanced")}</h2>
-        ${level("pour_radius_level", "sensor.pour_radius", 0, 4, "pour_radius")}
-        ${level("vibration_amplitude_level", "sensor.vibration_amplitude", 0, 5, "vibration_amp")}
-        ${level("display_brightness_level", "", 1, 3, "brightness")}
+        ${level("pour_radius_level", () => 2, 0, 4, "pour_radius")}
+        ${level("vibration_amplitude_level",
+          () => (Number(this._val("sensor.vibration_amplitude")) - 1000) / 100, 0, 5, "vibration_amp")}
+        ${level("display_brightness_level", () => NaN, 1, 3, "brightness")}
       </section>` : ""}
 
       ${this._has("calibrate_grinder") || this._has("tare") || m.descale_guide ? `
@@ -2029,7 +2034,7 @@ class XBloomPanel extends HTMLElement {
         <div class="row">
           <span>${this._t("store_region")}</span>
           <div class="segmented">${["auto", "global", "kr", "cn"]
-            .map((r) => `<button class="${(m.store_region_setting || "auto") === r ? "active" : ""}" data-action="set-store-region" data-arg="${r}">${this._t(`region_${r}`)}</button>`)
+            .map((r) => `<button class="${(m.store_region_setting || "auto") === r ? "active" : ""}" data-action="set-store-region" data-arg="${r}" ${this._hass?.user?.is_admin ? "" : "disabled"}>${this._t(`region_${r}`)}</button>`)
             .join("")}</div>
         </div>
         ${(m.store_region_setting || "auto") === "auto"

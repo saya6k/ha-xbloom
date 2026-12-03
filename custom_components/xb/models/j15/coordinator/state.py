@@ -426,23 +426,10 @@ class StateMixin:
                     # Sleeping is the opposite of activity: counting it
                     # would keep a sleeping machine's link up forever.
                     self._note_activity()
-                # Mirror the physical temperature/pattern knobs onto the
-                # manual-pour setpoints so number.temperature and
-                # select.*_pour_pattern track knob turns in real time — but
-                # only while idle. The knobs (and the app) are locked out
-                # during an active grind/brew/pause, so any RD_
-                # BREWER_TEMPERATURE (8108) seen in that window is the
-                # machine's own in-progress reading (e.g. heating toward a
-                # recipe's target), not a knob turn — mirroring it would
-                # clobber the user's manual-pour setpoint with brew-transient
-                # noise. Once back to idle, the knob is live again and the
-                # setpoint should track it as normal.
-                if data["state"] == "idle":
-                    if s.brewer.temperature:
-                        self.temperature = round(s.brewer.temperature)
-                    live_pattern = getattr(s, "pour_pattern_live", None)
-                    if live_pattern is not None:
-                        self.pour_pattern = live_pattern
+                # Knob turns reach the manual-pour setpoints as "brewer_knob"
+                # events (_apply_brewer_knob), not here: copying the cached
+                # 8108/8107 reading on every idle refresh reapplied the
+                # heater's last in-brew reading and undid any value set in HA.
                 # If MachineInfo arrived since last poll, update the device registry
                 # so HA shows the correct serial/firmware version in the device page.
                 self._maybe_update_device_registry(data)

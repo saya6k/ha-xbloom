@@ -424,6 +424,7 @@ class ConnectionMixin:
         if self._machine_info_task and not self._machine_info_task.done():
             self._machine_info_task.cancel()
         self._machine_info_task = None
+        self._cancel_calibration_timeout()
         if self.client:
             try:
                 await self.client.disconnect()
