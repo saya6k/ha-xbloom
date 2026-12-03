@@ -69,3 +69,12 @@ def test_zero_dose_keeps_zero_ratio():
         bean_weight=0.0, pours=[PourStep(volume=100, temperature=93)],
     )
     assert _build_coffee_recipe_payload(recipe)[-1] == 0
+
+
+def test_fractional_dose_uses_the_whole_grams_sent_in_8102():
+    # 8102 carries int(dose), and 8001 has no dose of its own, so the
+    # firmware reconstructs from 15 g, not 15.5 g. A byte computed from
+    # 15.5 (160 → 15 × 16.0 = 240 < 248) downgraded to water only.
+    for dose, total in ((15.5, 248), (15.5, 250), (18.9, 300)):
+        byte = _ratio_byte(_recipe(dose, [total]))
+        assert int(dose) * byte / 10 >= total, (dose, total, byte)
