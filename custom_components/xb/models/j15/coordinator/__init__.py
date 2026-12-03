@@ -386,14 +386,19 @@ class XBloomCoordinator(
         is exactly what that countdown measures.
 
         A user-requested disconnect (the connection switch, tracked by
-        ``_manual_disconnect``) is deliberately NOT overridden here —
-        only a standby drop we made ourselves reconnects automatically.
+        ``_manual_disconnect``) is deliberately NOT overridden here. A
+        standby drop we made ourselves reconnects, and so does a drop the
+        machine made, without waiting for the supervisor's next (possibly
+        backed-off) attempt.
         """
         self._note_activity()
         if self.client and self.client.is_connected:
             return True
         if self._idle_disconnected:
             _LOGGER.info("Action requested while in idle standby — reconnecting")
+            return await self.async_connect()
+        if not self._manual_disconnect:
+            _LOGGER.info("Action requested while disconnected — reconnecting")
             return await self.async_connect()
         return self._check_connected()
 
