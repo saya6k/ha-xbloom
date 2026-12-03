@@ -49,6 +49,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         if Capability.RECIPES in machine.capabilities:
             async_register_services(hass)  # idempotent across entries
+            # The model's own setup refreshed the recipe dropdowns before
+            # the services existed, which left them empty; fill them now.
+            await machine._async_refresh_recipe_service_schemas()
     return True
 
 
