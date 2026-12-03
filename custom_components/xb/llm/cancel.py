@@ -40,11 +40,24 @@ class XBloomCancelTool(XBloomBaseTool):
         llm_context: llm.LLMContext,
     ) -> llm.ToolResult:
         try:
-            await self.coordinator.async_cancel()
+            ok = await self.coordinator.async_cancel()
         except Exception as exc:
             _LOGGER.exception("xbloom__cancel failed: %s", exc)
             return llm.ToolResult(
                 data={"success": False, "error": f"Cancel failed: {exc!s}"}, error=True
+            )
+        if not ok:
+            # The coordinator logs and swallows BLE failures.
+            return llm.ToolResult(
+                data={
+                    "success": False,
+                    "error": "cancel_failed",
+                    "instruction": (
+                        "Tell the user the xBloom did not respond, so "
+                        "it may still be running."
+                    ),
+                },
+                error=True,
             )
         return llm.ToolResult(
             data={

@@ -18,8 +18,9 @@ _LOGGER = logging.getLogger(__name__)
 class AdvancedSettingsMixin:
     """Grinder calibration and the "Advanced Features" settings service."""
 
-    async def async_calibrate_grinder(self) -> None:
+    async def async_calibrate_grinder(self) -> bool:
         """Trigger the grinder gear-position calibration sweep (cmd 3502).
+        Returns whether the command was sent.
 
         Split back out from ``async_set_advanced_settings`` into its own
         ``button.calibrate_grinder`` on 2026-07-17 — a plain button fits
@@ -54,7 +55,7 @@ class AdvancedSettingsMixin:
         the gate early and made the genuine completion event unreachable.
         """
         if not await self._async_ensure_connected():
-            return
+            return False
         try:
             # Only the raw send is retried while asleep (see
             # _async_retry_while_sleeping's docstring) — the bookkeeping
@@ -69,6 +70,8 @@ class AdvancedSettingsMixin:
             self.hass.async_create_task(self._async_calibration_timeout_fallback())
         except Exception as exc:
             _LOGGER.error("Calibrate grinder error: %s", exc)
+            return False
+        return True
 
     async def _async_calibration_timeout_fallback(self) -> None:
         """Mirror CalibrateGrinderActivity's own 180s client-side timeout:
