@@ -210,6 +210,8 @@ def _store_payload(hass: HomeAssistant, entry: Any) -> dict:
         vol.Required("region"): vol.In(("auto", *STORE_REGIONS)),
     }
 )
+# It writes the config entry's options, which only admins may change.
+@websocket_api.require_admin
 @callback
 def ws_set_store_region(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
