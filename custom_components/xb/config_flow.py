@@ -262,7 +262,7 @@ class XBloomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vol.Optional(
                     CONF_SESSION_TIMEOUT,
                     default=DEFAULT_SESSION_TIMEOUT,
-                ): vol.All(int, vol.Range(min=10, max=3600)),
+                ): vol.All(int, vol.Range(min=0, max=3600)),
             }
         )
 
