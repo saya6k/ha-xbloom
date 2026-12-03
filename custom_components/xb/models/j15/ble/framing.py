@@ -37,6 +37,11 @@ _VALID_MARKER_BYTES = (TYPE1_MARKER_BYTE, TYPE2_MARKER_BYTE)
 # scanning instead of aborting the whole notification buffer.
 MAX_PACKET_LEN = 256
 
+# Smallest real frame: the 10-byte preamble through the marker byte plus
+# the 2-byte CRC. A shorter length field is another false-positive header
+# match — and a length of 0 would never advance the scan at all.
+MIN_PACKET_LEN = 12
+
 # Max bytes per BLE write, matching the official Android app's fastble
 # setSplitWriteNum(100): the app requests MTU 100 and splits every
 # outbound packet into 100-byte chunks. The firmware reassembles a command
@@ -101,8 +106,8 @@ def iter_frames(raw_data: bytes) -> Iterator[bytes]:
     A single notification can carry more than one frame, a leading
     partial/unrelated frame, or (rarely) a coincidental header-byte match
     inside the flooding telemetry stream. This walks the whole buffer byte
-    by byte for a real header, bounds the parsed length against
-    ``MAX_PACKET_LEN``, and requires a valid marker byte — three
+    by byte for a real header, bounds the parsed length between
+    ``MIN_PACKET_LEN`` and ``MAX_PACKET_LEN``, and requires a valid marker byte — three
     independent checks that together make a false-positive match on pure
     noise vanishingly unlikely. A byte that fails any check is skipped
     (resync), not treated as a fatal parse error for the rest of the
@@ -117,7 +122,7 @@ def iter_frames(raw_data: bytes) -> Iterator[bytes]:
         if n - offset < 10:
             break
         total_len = struct.unpack("<I", raw_data[offset + 5 : offset + 9])[0]
-        if total_len > MAX_PACKET_LEN:
+        if total_len < MIN_PACKET_LEN or total_len > MAX_PACKET_LEN:
             offset += 1
             continue
         if raw_data[offset + 9] not in _VALID_MARKER_BYTES:
