@@ -13,6 +13,10 @@
     "@saya6k"
   ],
   "config_flow": true,
+  "connectivity": [
+    "bluetooth",
+    "cloud"
+  ],
   "dependencies": [
     "bluetooth",
     "frontend",
