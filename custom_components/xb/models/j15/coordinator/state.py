@@ -515,6 +515,16 @@ class StateMixin:
         # Suppresses the outbound event only — the flag bookkeeping below
         # (and the synthesized "cleared" event) still runs.
         suppress_event = False
+        # The machine ends a brew with ENJOY (40512) then ENJOY2 (40513) ~5s
+        # later; both map to recipe_complete. The official app keeps only the
+        # first (AppJ15AutoManager's hasEnjoy flag), so do the same: any
+        # other event re-arms it for the next run.
+        if category == "notification" and event_type == "recipe_complete":
+            if self._recipe_complete_sent:
+                suppress_event = True
+            self._recipe_complete_sent = True
+        else:
+            self._recipe_complete_sent = False
         if category == "error" and event_type == "water_shortage":
             if self.water_source == WATER_SOURCE_TANK:
                 self._water_shortage = True

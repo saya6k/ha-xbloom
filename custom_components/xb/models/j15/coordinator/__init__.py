@@ -281,6 +281,7 @@ class XBloomCoordinator(
         # uses to dismiss that exact prompt, instead of the heavier
         # stop/quit sequence meant for an in-progress recipe.
         self._pod_prompt_active: bool = False
+        self._recipe_complete_sent: bool = False
 
         # Which kind of operation is currently running, if any — one of
         # "recipe" / "manual_grind" / "manual_pour" / None. Lets
