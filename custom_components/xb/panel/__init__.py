@@ -11,6 +11,8 @@ paged collective-hub search, and ``xbloom/pods*`` for the pod library
 
 Registered once from ``async_setup`` — the panel is global, not per entry;
 it lists every configured machine and lets the user switch between them.
+It opens from Settings → Devices & services → xBloom; a sidebar item is
+opt-in, switched from the panel's own Settings tab.
 It knows machines only through ``machine.py``: each one's ``capabilities``
 are sent along, and the frontend shows only the tabs and controls they
 cover.
@@ -24,12 +26,13 @@ from typing import Any
 
 import voluptuous as vol
 from aiohttp import web
-from homeassistant.components import panel_custom, websocket_api
+from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
+from homeassistant.helpers.storage import Store
 
 from ..const import CONF_STORE_REGION, DOMAIN
 from ..machine import Capability, get_machine, machines
@@ -44,6 +47,12 @@ _STATIC_URL = "/xbloom_static"
 _FRONTEND_DIR = Path(__file__).parent / "frontend"
 _PANEL_FILE = "xbloom-panel.js"
 _BRAND_DIR = Path(__file__).parent.parent / "brand"
+# Panel-wide settings (the panel is global, not per entry): whether it has
+# a sidebar item. Off by default — the integration's page opens it anyway.
+_SETTINGS_KEY = f"{DOMAIN}.panel"
+_SETTINGS_VERSION = 1
+_DATA_SETTINGS = f"{DOMAIN}_panel_settings"
+SETTING_SHOW_IN_SIDEBAR = "show_in_sidebar"
 # How long a signed photo URL stays valid, and how long the browser caches it.
 _PHOTO_URL_TTL = timedelta(days=1)
 
@@ -103,6 +112,11 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     # Content hash as a cache-buster — the manifest version is 0.0.0 in
     # the repo, so it can't tell two builds of the panel apart.
     version = await hass.async_add_executor_job(_file_hash, _FRONTEND_DIR / _PANEL_FILE)
+    store: Store[dict[str, Any]] = Store(hass, _SETTINGS_VERSION, _SETTINGS_KEY)
+    hass.data[_DATA_SETTINGS] = {"store": store, **(await store.async_load() or {})}
+    # config_panel_domain puts an "Open xBloom" button on the integration's
+    # page and points each entry's cog at the panel (frenck/spook's pattern);
+    # the options flow is then reached from the panel's Settings tab.
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_URL_PATH,
@@ -111,7 +125,9 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         sidebar_icon=PANEL_ICON,
         module_url=f"{_STATIC_URL}/{_PANEL_FILE}?v={version}",
         require_admin=False,
+        config_panel_domain=DOMAIN,
     )
+    _async_apply_sidebar(hass)
     hass.http.register_view(MachinePhotoView())
     websocket_api.async_register_command(hass, ws_machines)
     websocket_api.async_register_command(hass, ws_cloud_search)
@@ -121,6 +137,56 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_pod_save_recipe)
     websocket_api.async_register_command(hass, ws_pod_delete)
     websocket_api.async_register_command(hass, ws_pod_refresh)
+    websocket_api.async_register_command(hass, ws_set_show_in_sidebar)
+
+
+def _show_in_sidebar(hass: HomeAssistant) -> bool:
+    return bool(hass.data.get(_DATA_SETTINGS, {}).get(SETTING_SHOW_IN_SIDEBAR, False))
+
+
+@callback
+def _async_apply_sidebar(hass: HomeAssistant) -> None:
+    """Re-register the panel with the stored sidebar choice.
+
+    ``panel_custom`` can't pass ``show_in_sidebar``, so the panel it made is
+    registered again over itself with only that changed. Kept out of the
+    sidebar it still keeps its title and icon, for the quick bar and the
+    sidebar editor.
+    """
+    panel = hass.data[frontend.DATA_PANELS][PANEL_URL_PATH]
+    frontend.async_register_built_in_panel(
+        hass,
+        panel.component_name,
+        panel.sidebar_title,
+        panel.sidebar_icon,
+        frontend_url_path=PANEL_URL_PATH,
+        config=panel.config,
+        require_admin=panel.require_admin,
+        config_panel_domain=panel.config_panel_domain,
+        show_in_sidebar=_show_in_sidebar(hass),
+        update=True,
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "xbloom/set_show_in_sidebar",
+        vol.Required(SETTING_SHOW_IN_SIDEBAR): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_set_show_in_sidebar(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Add the panel to the sidebar, or take it out (for every user)."""
+    settings = hass.data[_DATA_SETTINGS]
+    settings[SETTING_SHOW_IN_SIDEBAR] = msg[SETTING_SHOW_IN_SIDEBAR]
+    await settings["store"].async_save(
+        {k: v for k, v in settings.items() if k != "store"}
+    )
+    _async_apply_sidebar(hass)
+    connection.send_result(msg["id"], {SETTING_SHOW_IN_SIDEBAR: _show_in_sidebar(hass)})
 
 
 def _machine_payload(hass: HomeAssistant, entry_id: str, machine: Any) -> dict:
@@ -239,7 +305,9 @@ def ws_machines(
         _machine_payload(hass, entry_id, machine)
         for entry_id, machine in machines(hass).items()
     ]
-    connection.send_result(msg["id"], {"machines": payloads})
+    connection.send_result(
+        msg["id"], {"machines": payloads, SETTING_SHOW_IN_SIDEBAR: _show_in_sidebar(hass)}
+    )
 
 
 def _coordinator(hass: HomeAssistant, entry_id: str, capability: Capability) -> Any | None:
