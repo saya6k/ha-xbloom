@@ -643,12 +643,14 @@ class XBloomPanel extends HTMLElement {
 
   // Re-rendering replaces the DOM, which would eat a half-typed value or a
   // slider mid-drag. Sliders and selects keep focus after they commit, so
-  // they only count while actually being dragged / when editing a recipe.
+  // they only count while actually being dragged / when editing a recipe or
+  // an options form. A checkbox has nothing half-typed to lose.
   _hasFocus() {
     const a = this.shadowRoot.activeElement;
     if (!a) return false;
     if (a.type === "range") return this._pointerDown;
-    if (a.tagName === "SELECT") return !!this._editor;
+    if (a.type === "checkbox") return false;
+    if (a.tagName === "SELECT") return !!this._editor || !!this._flow;
     return ["INPUT", "TEXTAREA"].includes(a.tagName);
   }
 
@@ -856,24 +858,30 @@ class XBloomPanel extends HTMLElement {
     return (this._flowLocalize || this._hass.localize)(`component.xb.${key}`, placeholders) || "";
   }
 
+  // hass.callApi rejects with { error, status_code, body }, not an Error.
+  _apiError(err) {
+    return err?.body?.message || err?.error || err?.message || String(err);
+  }
+
   async _startFlow() {
-    this._flow = { id: null, step: null, values: {}, busy: true };
+    const flow = { id: null, step: null, values: {}, busy: true };
+    this._flow = flow;
     this._render();
     try {
-      const loaded = await Promise.all([
-        this._hass.loadBackendTranslation("options", "xb"),
-        this._hass.loadBackendTranslation("selector", "xb"),
-      ]);
-      // Newer frontends resolve to a localize function that already has them.
-      if (typeof loaded[1] === "function") this._flowLocalize = loaded[1];
+      // One after the other: each resolves to a localize holding what was
+      // loaded so far, so only the last one is sure to have both.
+      await this._hass.loadBackendTranslation("options", "xb");
+      const localize = await this._hass.loadBackendTranslation("selector", "xb");
+      if (typeof localize === "function") this._flowLocalize = localize;
       const step = await this._hass.callApi("POST", "config/config_entries/options/flow", {
         handler: this._entryId,
         show_advanced_options: false,
       });
-      this._onFlowStep(step);
+      this._onFlowStep(flow, step);
     } catch (err) {
+      if (this._flow !== flow) return;
       this._flow = null;
-      this._toast(err.body?.message || err.message || String(err));
+      this._toast(this._apiError(err));
       this._render();
     }
   }
@@ -884,10 +892,14 @@ class XBloomPanel extends HTMLElement {
     flow.busy = true;
     this._render();
     try {
-      this._onFlowStep(await this._hass.callApi("POST", `config/config_entries/options/flow/${flow.id}`, data));
+      this._onFlowStep(flow, await this._hass.callApi("POST", `config/config_entries/options/flow/${flow.id}`, data));
     } catch (err) {
+      if (this._flow !== flow) return;
       flow.busy = false;
-      this._toast(err.body?.message || err.message || String(err));
+      // A schema rejection (HTTP 400) names the fields: show it on them.
+      const errors = err?.body?.errors;
+      if (errors && typeof errors === "object") flow.step = { ...flow.step, errors };
+      else this._toast(this._apiError(err));
       this._render();
     }
   }
@@ -904,19 +916,47 @@ class XBloomPanel extends HTMLElement {
     this._render();
   }
 
-  _onFlowStep(step) {
+  // `flow` is the flow the request was made for: abandoned meanwhile
+  // (cancel, another machine or tab), its answer is dropped, and a flow HA
+  // opened for it is closed.
+  _onFlowStep(flow, step) {
+    if (this._flow !== flow) {
+      if (step.flow_id && (step.type === "form" || step.type === "menu")) {
+        this._hass.callApi("DELETE", `config/config_entries/options/flow/${step.flow_id}`).catch(() => {});
+      }
+      return;
+    }
     if (step.type === "form" || step.type === "menu") {
       // A new step starts from its own defaults; a re-shown one (errors)
       // keeps what was typed.
-      const same = this._flow?.step?.step_id === step.step_id;
-      this._flow = { id: step.flow_id, step, values: same ? this._flow.values : {}, busy: false };
+      const same = flow.step?.step_id === step.step_id;
+      this._flow = { id: step.flow_id, step, values: same ? flow.values : {}, busy: false };
     } else {
+      const entryId = this._entryId;
       this._flow = null;
       if (step.type === "create_entry") this._toast(this._t("options_saved"));
       else if (step.type === "abort") this._toast(this._fl(`options.abort.${step.reason}`, step.description_placeholders) || step.reason);
-      this._loadMachines();
+      this._reloadAfterOptions(entryId);
     }
     this._render();
+  }
+
+  // Most option changes reload the entry, and a reloading machine is
+  // missing from xbloom/machines for a moment: ask again until it is back,
+  // or the panel would stay on "no machines".
+  async _reloadAfterOptions(entryId, tries = 10) {
+    for (let i = 0; i < tries; i++) {
+      await this._loadMachines();
+      if (this._machines?.some((m) => m.entry_id === entryId)) {
+        // While it was missing, _loadMachines fell back to another machine.
+        if (this._entryId !== entryId) {
+          this._entryId = entryId;
+          this._render();
+        }
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
   }
 
   // What the form's fields hold now, typed for the flow's schema.

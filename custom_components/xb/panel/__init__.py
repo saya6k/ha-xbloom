@@ -181,10 +181,11 @@ async def ws_set_show_in_sidebar(
 ) -> None:
     """Add the panel to the sidebar, or take it out (for every user)."""
     settings = hass.data[_DATA_SETTINGS]
-    settings[SETTING_SHOW_IN_SIDEBAR] = msg[SETTING_SHOW_IN_SIDEBAR]
-    await settings["store"].async_save(
-        {k: v for k, v in settings.items() if k != "store"}
-    )
+    saved = {k: v for k, v in settings.items() if k != "store"}
+    saved[SETTING_SHOW_IN_SIDEBAR] = msg[SETTING_SHOW_IN_SIDEBAR]
+    # Saved first, so a failed write leaves the sidebar as it was.
+    await settings["store"].async_save(saved)
+    settings.update(saved)
     _async_apply_sidebar(hass)
     connection.send_result(msg["id"], {SETTING_SHOW_IN_SIDEBAR: _show_in_sidebar(hass)})
 

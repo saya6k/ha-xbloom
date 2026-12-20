@@ -95,6 +95,31 @@ def test_set_show_in_sidebar_saves_and_reregisters():
     connection.send_result.assert_called_once_with(7, {"show_in_sidebar": True})
 
 
+def test_failed_save_leaves_the_sidebar_as_it_was():
+    hass, store, _ = _register(None)
+    store.async_save.side_effect = OSError("disk full")
+    handler = inspect.unwrap(panel.ws_set_show_in_sidebar)
+    with (
+        patch.object(panel.frontend, "async_register_built_in_panel") as built_in,
+        pytest.raises(OSError),
+    ):
+        asyncio.run(handler(hass, MagicMock(), {"id": 1, "show_in_sidebar": True}))
+    assert panel._show_in_sidebar(hass) is False
+    built_in.assert_not_called()
+
+
+def test_options_flow_survives_cancel_and_rejections():
+    # An answer for a flow abandoned meanwhile is dropped, not resurrected.
+    assert "if (this._flow !== flow)" in JS
+    # A 400 schema rejection lands on the fields; callApi errors aren't Errors.
+    assert "err?.body?.errors" in JS
+    assert "err?.error" in JS
+    # Loaded one after the other, so the last localize has both categories.
+    assert "Promise.all([\n        this._hass.loadBackendTranslation" not in JS
+    # The reloading entry is waited for instead of leaving "no machines".
+    assert "_reloadAfterOptions(entryId)" in JS
+
+
 def test_panel_runs_the_options_flow_and_honours_the_cog_link():
     # The cog links to /xbloom?config_entry=<id>; the flow it used to open
     # runs through HA's own options-flow REST API instead.
