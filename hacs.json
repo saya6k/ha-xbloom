@@ -1,7 +1,7 @@
 {
   "name": "xBloom Coffee Machine",
   "render_readme": true,
-  "homeassistant": "2026.11.0b0",
+  "homeassistant": "2027.1.0.dev202612200214",
   "zip_release": true,
   "filename": "xb.zip"
 }

@@ -431,6 +431,11 @@ cloud_search_collective_recipes:
             - "4"
     origin:
       name: Origin
+      # Bean filters mean nothing for tea; unset category (= all) keeps them.
+      visible: &coffee_filter
+        field: category
+        operator: not_eq
+        value: tea
       description: >-
         Coffee origin(s) to filter by. Multi-select; a raw code or display name can also be
         typed directly.
@@ -471,6 +476,7 @@ cloud_search_collective_recipes:
             - "189"
     varietal:
       name: Varietal
+      visible: *coffee_filter
       description: >-
         Varietal(s) to filter by. Multi-select; a raw code or display name can also be
         typed directly.
@@ -532,6 +538,7 @@ cloud_search_collective_recipes:
             - "182"
     process:
       name: Process
+      visible: *coffee_filter
       description: >-
         Process(es) to filter by. Multi-select; a raw code or display name can also be
         typed directly.
@@ -553,6 +560,7 @@ cloud_search_collective_recipes:
             - "94"
     roast:
       name: Roast
+      visible: *coffee_filter
       description: >-
         Roast level(s) to filter by. Multi-select; a raw code or display name can also be
         typed directly.

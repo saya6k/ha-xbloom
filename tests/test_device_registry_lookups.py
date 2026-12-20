@@ -43,7 +43,7 @@ def test_machine_components_are_registered_as_child_devices():
 def test_home_assistant_minimum_versions_stay_in_sync():
     """HACS, tests, and the devcontainer target the same HA build."""
     repository_root = COMPONENT_ROOT.parent.parent
-    expected = "2026.11.0b0"
+    expected = "2027.1.0.dev202612200214"
 
     hacs = json.loads((repository_root / "hacs.json").read_text())
     requirements = (repository_root / "requirements_test.txt").read_text()
