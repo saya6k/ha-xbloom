@@ -27,12 +27,12 @@ This integration's own protocol reference now lives in [`docs/en/protocol.md`](d
 
 ## Dashboard
 
-The integration adds an **xBloom** page to the Home Assistant sidebar (coffee-maker icon), laid out like the official app and visible to all users:
+The integration adds an **xBloom** page, laid out like the official app and visible to all users. Open it from Settings → Devices & services → xBloom (the cog on a machine's entry). To give it a sidebar item (coffee-maker icon), turn on **Show in sidebar** on its **Settings** tab:
 
 - **Brew** — live weight ring, water temperature and flow, the selected recipe with its pour timeline, and load / start / pause / cancel.
 - **Recipes** — a searchable coffee and tea library, recipe detail, an editor for dose, ratio, grind, RPM, bypass and every pour step, duplicate / delete, and writing to an Easy slot. The **Cloud** sub-tab searches xBloom's public recipe hub and imports a result, a share link or a recipe id into your recipes, no account needed.
 - **Manual** — grinder, pour and scale controls.
-- **Settings** — connection, PRO / Easy mode, Easy slots, pour radius, vibration, brightness, grinder calibration and device info.
+- **Settings** — connection, PRO / Easy mode, Easy slots, pour radius, vibration, brightness, grinder calibration and device info; for admins, the sidebar switch and **Machine options** (the integration's options: settings, cloud account, YAML recipes).
 
 It drives the same entities and services as everything else, so nothing it does is out of reach of automations.
 
@@ -115,8 +115,8 @@ Copy `custom_components/xb/` into your HA config's `custom_components/` folder a
    - **Original** (experimental, status only): sign in with the xBloom app account that owns it (set the machine up in the official app first) — see [docs/en/original.md](docs/en/original.md).
 
 The config flow handles MAC + telemetry interval + idle disconnect timeout (0, the default, keeps the Bluetooth link up). The
-Settings step (Settings → Devices & Services → xBloom → **Configure** →
-**Settings**) also sets the machine's *own* onboard display units — weight
+Settings step (Settings → Devices & Services → xBloom → ⚙ → **Settings** tab →
+**Machine options** → **Settings**) also sets the machine's *own* onboard display units — weight
 (g/oz/ml) and temperature (°C/°F) — pushed to the machine on every reconnect.
 This is separate from what HA itself shows for the weight/temperature
 sensors, which already follows your HA profile's unit system automatically.
@@ -129,8 +129,9 @@ fetch (e.g. no internet at first boot) retries on the next restart. Linking
 an account **later** seeds its recipes once at that point. No background sync
 after that — the local store is yours.
 
-Manage recipes from the HA UI (Settings → Devices & Services → xBloom →
-**Configure** → Add / Edit / Delete a recipe) or via the services below.
+Manage recipes from the xBloom page's **Recipes** tab, as YAML under its
+**Settings** tab → **Machine options** → Add / Edit / Delete a recipe, or via
+the services below.
 Deleting is local-only and immediate; a copy on your cloud account is never
 touched.
 
@@ -236,7 +237,7 @@ to the snapshot and translated in the next release.
 **Cloud account (optional)** — only `cloud_export_recipe` needs one. Enter your
 xBloom app email/password in the config flow's "xBloom Cloud Account" step during
 initial setup, or add/update/remove it later via Settings → Devices & Services →
-xBloom → **Configure** → **Cloud account**. Signed in with Apple and have no xBloom
+xBloom → ⚙ → **Settings** tab → **Machine options** → **Cloud account**. Signed in with Apple and have no xBloom
 password? Use xBloom's own "forgot password" flow (with the email Apple relays,
 visible in the app's account settings) to set one first.
 

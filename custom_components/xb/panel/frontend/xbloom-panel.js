@@ -122,6 +122,11 @@ const STRINGS = {
     color_midnight_black: "Midnight Black", color_moonlight_white: "Moonlight White",
     color_sage_green_green: "Sage Green · Green Knob", color_sage_green_gold: "Sage Green · Gold Knob",
     color_twilight: "Twilight", color_offline_blue: "Offline Blue",
+    integration: "Integration", show_in_sidebar: "Show in sidebar",
+    show_in_sidebar_hint: "For every user. Off, xBloom opens from Settings → Devices & services → xBloom.",
+    machine_options: "Machine options",
+    machine_options_hint: "Connection timing, display units, cloud account and YAML recipes for this machine.",
+    open: "Open", submit: "Submit", options_saved: "Options saved",
   },
   ko: {
     tab_home: "브루", tab_recipes: "레시피", tab_manual: "수동", tab_settings: "설정",
@@ -230,6 +235,11 @@ const STRINGS = {
     color_midnight_black: "미드나이트 블랙", color_moonlight_white: "문라이트 화이트",
     color_sage_green_green: "세이지 그린 · 그린 노브", color_sage_green_gold: "세이지 그린 · 골드 노브",
     color_twilight: "트와일라이트", color_offline_blue: "오프라인 블루",
+    integration: "통합 구성요소", show_in_sidebar: "사이드바에 표시",
+    show_in_sidebar_hint: "모든 사용자에게 적용됩니다. 끄면 설정 → 기기 및 서비스 → xBloom에서 열 수 있습니다.",
+    machine_options: "기기 옵션",
+    machine_options_hint: "이 기기의 연결 주기, 표시 단위, 클라우드 계정, YAML 레시피를 설정합니다.",
+    open: "열기", submit: "확인", options_saved: "옵션을 저장했습니다",
   },
 };
 
@@ -432,6 +442,11 @@ class XBloomPanel extends HTMLElement {
     this._pods = { list: null, open: null, recipe: 0, bean: false };
     this._podEventSig = "";
     this._photoCut = {}; // photo url -> cutAtBottom, so re-renders don't flash
+    this._showInSidebar = false;
+    // The integration's options flow, run here: each entry's cog on the
+    // integration page opens this panel instead of the flow dialog.
+    // { id, step, values, busy } while open.
+    this._flow = null;
   }
 
   set hass(hass) {
@@ -548,6 +563,17 @@ class XBloomPanel extends HTMLElement {
     try {
       const res = await this._hass.callWS({ type: "xbloom/machines" });
       this._machines = res.machines || [];
+      this._showInSidebar = !!res.show_in_sidebar;
+      // An entry's cog on the integration page links here with
+      // ?config_entry=<id>: open that machine's Settings, once.
+      const linked = new URLSearchParams(window.location.search).get("config_entry");
+      if (linked && !this._linkedEntryHandled) {
+        this._linkedEntryHandled = true;
+        if (this._machines.some((m) => m.entry_id === linked)) {
+          this._entryId = linked;
+          this._tab = "settings";
+        }
+      }
       if (!this._machines.some((m) => m.entry_id === this._entryId)) {
         // Reopen on the machine this viewer last picked, if it still exists.
         const saved = loadPref("machine");
@@ -617,12 +643,14 @@ class XBloomPanel extends HTMLElement {
 
   // Re-rendering replaces the DOM, which would eat a half-typed value or a
   // slider mid-drag. Sliders and selects keep focus after they commit, so
-  // they only count while actually being dragged / when editing a recipe.
+  // they only count while actually being dragged / when editing a recipe or
+  // an options form. A checkbox has nothing half-typed to lose.
   _hasFocus() {
     const a = this.shadowRoot.activeElement;
     if (!a) return false;
     if (a.type === "range") return this._pointerDown;
-    if (a.tagName === "SELECT") return !!this._editor;
+    if (a.type === "checkbox") return false;
+    if (a.tagName === "SELECT") return !!this._editor || !!this._flow;
     return ["INPUT", "TEXTAREA"].includes(a.tagName);
   }
 
@@ -813,6 +841,140 @@ class XBloomPanel extends HTMLElement {
     return this._loadMachines();
   }
 
+  async _setShowInSidebar(show) {
+    try {
+      const res = await this._hass.callWS({ type: "xbloom/set_show_in_sidebar", show_in_sidebar: show });
+      this._showInSidebar = !!res.show_in_sidebar;
+    } catch (err) {
+      this._toast(err.message || String(err));
+    }
+    this._render();
+  }
+
+  // ---- Options flow (HA's own config_entries/options/flow REST API)
+
+  // The flow's text lives in the integration's backend translations.
+  _fl(key, placeholders) {
+    return (this._flowLocalize || this._hass.localize)(`component.xb.${key}`, placeholders) || "";
+  }
+
+  // hass.callApi rejects with { error, status_code, body }, not an Error.
+  _apiError(err) {
+    return err?.body?.message || err?.error || err?.message || String(err);
+  }
+
+  async _startFlow() {
+    const flow = { id: null, step: null, values: {}, busy: true };
+    this._flow = flow;
+    this._render();
+    try {
+      // One after the other: each resolves to a localize holding what was
+      // loaded so far, so only the last one is sure to have both.
+      await this._hass.loadBackendTranslation("options", "xb");
+      const localize = await this._hass.loadBackendTranslation("selector", "xb");
+      if (typeof localize === "function") this._flowLocalize = localize;
+      const step = await this._hass.callApi("POST", "config/config_entries/options/flow", {
+        handler: this._entryId,
+        show_advanced_options: false,
+      });
+      this._onFlowStep(flow, step);
+    } catch (err) {
+      if (this._flow !== flow) return;
+      this._flow = null;
+      this._toast(this._apiError(err));
+      this._render();
+    }
+  }
+
+  async _submitFlow(data) {
+    const flow = this._flow;
+    if (!flow?.id || flow.busy) return;
+    flow.busy = true;
+    this._render();
+    try {
+      this._onFlowStep(flow, await this._hass.callApi("POST", `config/config_entries/options/flow/${flow.id}`, data));
+    } catch (err) {
+      if (this._flow !== flow) return;
+      flow.busy = false;
+      // A schema rejection (HTTP 400) names the fields: show it on them.
+      const errors = err?.body?.errors;
+      if (errors && typeof errors === "object") flow.step = { ...flow.step, errors };
+      else this._toast(this._apiError(err));
+      this._render();
+    }
+  }
+
+  // Drop an open flow (leaving it for another machine or tab), and tell HA.
+  _abandonFlow() {
+    const id = this._flow?.id;
+    this._flow = null;
+    if (id) this._hass.callApi("DELETE", `config/config_entries/options/flow/${id}`).catch(() => {});
+  }
+
+  _closeFlow() {
+    this._abandonFlow();
+    this._render();
+  }
+
+  // `flow` is the flow the request was made for: abandoned meanwhile
+  // (cancel, another machine or tab), its answer is dropped, and a flow HA
+  // opened for it is closed.
+  _onFlowStep(flow, step) {
+    if (this._flow !== flow) {
+      if (step.flow_id && (step.type === "form" || step.type === "menu")) {
+        this._hass.callApi("DELETE", `config/config_entries/options/flow/${step.flow_id}`).catch(() => {});
+      }
+      return;
+    }
+    if (step.type === "form" || step.type === "menu") {
+      // A new step starts from its own defaults; a re-shown one (errors)
+      // keeps what was typed.
+      const same = flow.step?.step_id === step.step_id;
+      this._flow = { id: step.flow_id, step, values: same ? flow.values : {}, busy: false };
+    } else {
+      const entryId = this._entryId;
+      this._flow = null;
+      if (step.type === "create_entry") this._toast(this._t("options_saved"));
+      else if (step.type === "abort") this._toast(this._fl(`options.abort.${step.reason}`, step.description_placeholders) || step.reason);
+      this._reloadAfterOptions(entryId);
+    }
+    this._render();
+  }
+
+  // Most option changes reload the entry, and a reloading machine is
+  // missing from xbloom/machines for a moment: ask again until it is back,
+  // or the panel would stay on "no machines".
+  async _reloadAfterOptions(entryId, tries = 10) {
+    for (let i = 0; i < tries; i++) {
+      await this._loadMachines();
+      if (this._machines?.some((m) => m.entry_id === entryId)) {
+        // While it was missing, _loadMachines fell back to another machine.
+        if (this._entryId !== entryId) {
+          this._entryId = entryId;
+          this._render();
+        }
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+
+  // What the form's fields hold now, typed for the flow's schema.
+  _flowFormData() {
+    const data = {};
+    for (const item of this._flow.step.data_schema || []) {
+      const el = this.shadowRoot.querySelector(`[data-flow-field="${CSS.escape(item.name)}"]`);
+      if (!el) continue;
+      if (el.type === "checkbox") data[item.name] = el.checked;
+      else if (el.type === "number") {
+        if (el.value !== "") data[item.name] = Number(el.value);
+      } else if (el.type === "password") {
+        if (el.value !== "") data[item.name] = el.value;
+      } else data[item.name] = el.value;
+    }
+    return data;
+  }
+
   // Retry the cloud lookup for a pod scanned while it failed.
   async _refreshPod() {
     const pod = this._openPod;
@@ -870,11 +1032,13 @@ class XBloomPanel extends HTMLElement {
         if (arg === this._entryId) return this._render();
         this._entryId = arg;
         savePref("machine", arg);
+        this._abandonFlow();
         this._recipeView = null;
         this._editor = null;
         return this._render();
       case "tab":
         this._tab = arg;
+        this._abandonFlow();
         this._recipeView = null;
         this._editor = null;
         this._confirm = null;
@@ -995,6 +1159,14 @@ class XBloomPanel extends HTMLElement {
       }
       case "set-store-region":
         return this._setStoreRegion(arg);
+      case "open-flow":
+        return this._startFlow();
+      case "flow-menu":
+        return this._submitFlow({ next_step_id: arg });
+      case "flow-submit":
+        return this._submitFlow(this._flowFormData());
+      case "flow-cancel":
+        return this._closeFlow();
       case "maint-guide":
         this._maintGuide = this._maintGuide === arg ? null : arg;
         return this._render();
@@ -1027,6 +1199,8 @@ class XBloomPanel extends HTMLElement {
       this._cloud.sort = el.value;
       return this._cloudSearch();
     }
+    if (d.sidebarToggle !== undefined) return this._setShowInSidebar(el.checked);
+    if (d.flowField) return this._onInput(ev, true);
     if (d.field || d.pour) this._onInput(ev, true);
     return undefined;
   }
@@ -1040,6 +1214,11 @@ class XBloomPanel extends HTMLElement {
     }
     if (d.shareLink !== undefined) {
       this._shareLink = el.value;
+      return;
+    }
+    // Kept so a re-render (live telemetry) doesn't wipe what was typed.
+    if (d.flowField && this._flow) {
+      this._flow.values[d.flowField] = el.type === "checkbox" ? el.checked : el.value;
       return;
     }
     if (d.search !== undefined) {
@@ -1938,6 +2117,7 @@ class XBloomPanel extends HTMLElement {
   }
 
   _renderSettings() {
+    if (this._flow) return this._renderFlow();
     const m = this._machine;
     const modeState = this._st("select.mode");
     const coffee = m.recipes.filter((r) => !isTea(r)).sort((a, b) => a.name.localeCompare(b.name));
@@ -2042,6 +2222,21 @@ class XBloomPanel extends HTMLElement {
         ${m.store?.home ? `<a class="btn" href="${esc(m.store.home)}" target="_blank" rel="noopener noreferrer">${this._t(`store_${m.store_region}`)} ↗</a>` : ""}
       </section>
 
+      ${this._hass?.user?.is_admin ? `
+      <section class="card">
+        <h2>${this._t("integration")}</h2>
+        <label class="row">
+          <span>${this._t("show_in_sidebar")}</span>
+          <input type="checkbox" class="toggle" role="switch" data-sidebar-toggle ${this._showInSidebar ? "checked" : ""}>
+        </label>
+        <div class="muted small">${this._t("show_in_sidebar_hint")}</div>
+        <div class="row">
+          <span>${this._t("machine_options")}</span>
+          <button class="btn small" data-action="open-flow">${this._t("open")}</button>
+        </div>
+        <div class="muted small">${this._t("machine_options_hint")}</div>
+      </section>` : ""}
+
       <section class="card device-card">
         ${this._has("photo") ? `
         <div class="device-stage"><img class="device-img${this._photoCut[machineImage(m)] ? " cut" : ""}" src="${esc(machineImage(m))}" alt="xBloom Studio"></div>` : ""}
@@ -2057,6 +2252,67 @@ class XBloomPanel extends HTMLElement {
           ? `<div class="kv"><span>${this._t(k)}</span><span>${esc(this._fmt(`sensor.${k}`))}</span></div>` : "").join("")}
       </section>
       </div>`;
+  }
+
+  // One step of the options flow, drawn from the schema HA serializes —
+  // only the field kinds config_flow.py's options steps use.
+  _renderFlow() {
+    const { step, values, busy } = this._flow;
+    const back = `<button class="btn small" data-action="flow-cancel">${this._t("cancel")}</button>`;
+    if (!step) return `<section class="card flow"><div class="empty">${this._t("loading")}</div>${back}</section>`;
+    const k = `options.step.${step.step_id}`;
+    const ph = step.description_placeholders || undefined;
+    const title = this._fl(`${k}.title`, ph) || this._t("machine_options");
+    const desc = this._fl(`${k}.description`, ph);
+    const head = `<h2>${esc(title)}</h2>${desc ? `<div class="flow-desc">${esc(desc)}</div>` : ""}`;
+    if (step.type === "menu") {
+      const opts = Array.isArray(step.menu_options) ? step.menu_options : Object.keys(step.menu_options || {});
+      return `<section class="card flow">${head}
+        <div class="flow-menu">${opts
+          .map((o) => `<button class="btn" data-action="flow-menu" data-arg="${esc(o)}" ${busy ? "disabled" : ""}>${esc(this._fl(`${k}.menu_options.${o}`) || o)}</button>`)
+          .join("")}</div>
+        <div class="row-actions">${back}</div></section>`;
+    }
+    const err = (key) => (key ? esc(this._fl(`options.error.${key}`, ph) || key) : "");
+    const errors = step.errors || {};
+    const fields = (step.data_schema || []).map((item) => {
+      const name = item.name;
+      const label = this._fl(`${k}.data.${name}`) || name;
+      const help = this._fl(`${k}.data_description.${name}`);
+      const value = values[name] ?? item.description?.suggested_value ?? item.default ?? "";
+      const attr = `data-flow-field="${esc(name)}"`;
+      const sel = item.selector || {};
+      let input;
+      if (sel.select) {
+        const tk = sel.select.translation_key;
+        const opts = (sel.select.options || []).map((o) => (typeof o === "object" ? o : { value: o, label: o }));
+        input = `<select ${attr}>${value === "" ? `<option value="" selected disabled>${this._t("choose")}</option>` : ""}${opts
+          .map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? "selected" : ""}>${esc((tk && this._fl(`selector.${tk}.options.${o.value}`)) || o.label)}</option>`)
+          .join("")}</select>`;
+      } else if (sel.text?.multiline) {
+        input = `<textarea ${attr} rows="14" spellcheck="false">${esc(value)}</textarea>`;
+      } else if (sel.boolean || item.type === "boolean") {
+        input = `<input type="checkbox" class="toggle" ${attr} ${value === true ? "checked" : ""}>`;
+      } else if (item.type === "integer" || item.type === "float" || sel.number) {
+        const min = item.valueMin ?? sel.number?.min;
+        const max = item.valueMax ?? sel.number?.max;
+        input = `<input type="number" ${attr} value="${esc(value)}" ${min !== undefined ? `min="${min}"` : ""} ${max !== undefined ? `max="${max}"` : ""} step="${item.type === "integer" ? 1 : "any"}">`;
+      } else {
+        const type = sel.text?.type === "password" ? "password" : "text";
+        // A password is never pre-filled, only kept while being typed.
+        const shown = type === "password" ? values[name] ?? "" : value;
+        input = `<input type="${type}" ${attr} value="${esc(shown)}" autocomplete="off">`;
+      }
+      return `<label class="field wide"><span>${esc(label)}</span>${input}
+        ${help ? `<small class="muted">${esc(help)}</small>` : ""}
+        ${errors[name] ? `<small class="flow-error">${err(errors[name])}</small>` : ""}</label>`;
+    }).join("");
+    return `<section class="card flow">${head}
+      ${errors.base ? `<div class="flow-error">${err(errors.base)}</div>` : ""}
+      ${fields}
+      <div class="row-actions">${back}
+        <button class="btn small primary" data-action="flow-submit" ${busy ? "disabled" : ""}>${this._t("submit")}</button></div>
+    </section>`;
   }
 
   // ---------------------------------------------------------------- live
@@ -2387,6 +2643,15 @@ const STYLE = `
   .detail-head { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
   .kv, .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 0; }
   .row-actions { display: flex; gap: 8px; flex: none; }
+  .flow { display: flex; flex-direction: column; gap: 14px; max-width: 640px; }
+  .flow .row-actions { justify-content: flex-end; }
+  .flow-desc { color: var(--xb-muted); font-size: 14px; line-height: 1.45; white-space: pre-line; }
+  .flow-menu { display: flex; flex-direction: column; gap: 8px; }
+  .flow-error { color: var(--xb-danger); font-size: 13px; }
+  .flow textarea { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--xb-text);
+    background: var(--xb-card-2); border: 1px solid transparent; border-radius: 12px; padding: 10px 12px; resize: vertical; }
+  .flow textarea:focus { outline: none; border-color: var(--xb-gold); }
+  input.toggle { accent-color: var(--xb-gold); width: 20px; height: 20px; padding: 0; flex: none; }
   .kv span:first-child { color: var(--xb-muted); flex: none; white-space: nowrap; }
   .kv span:last-child { font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
   .slot-row { display: flex; gap: 8px; flex-wrap: wrap; }
