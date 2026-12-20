@@ -2,7 +2,8 @@
 # Wire this checkout into the devcontainer's baked-in Home Assistant install.
 #
 # Use the official HA image from .devcontainer/devcontainer.json. Its
-# 2026.11.0b0 minimum matches hacs.json and provides config-entry-linked repair issues.
+# 2027.1.0.dev202612200214 minimum matches hacs.json and provides the
+# `visible` field conditions services.yaml uses.
 # HA and runtime dependencies are already installed; only dev tools are added.
 set -euo pipefail
 

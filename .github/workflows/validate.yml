@@ -21,4 +21,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: home-assistant/actions/hassfest@master
+      # The hassfest action's image follows the latest stable (2026.12), which
+      # rejects services.yaml `visible` (core 2027.1). Until 2027.1 ships, run
+      # core dev's hassfest in the floor's nightly image, then go back to
+      # home-assistant/actions/hassfest@master.
+      - name: hassfest (core dev)
+        run: |
+          image=$(jq -r .image .devcontainer/devcontainer.json)
+          docker run --rm -v "$PWD:/workspace" --entrypoint /bin/bash "$image" -c '
+            set -euo pipefail
+            git clone -q --depth 1 --filter=blob:none --sparse https://github.com/home-assistant/core.git /tmp/core
+            cd /tmp/core
+            git sparse-checkout set script homeassistant packages/hassfest
+            pip3 install -q --no-deps -e packages/hassfest
+            pip3 install -q "$(grep "^ruff==" requirements_test_pre_commit.txt)"
+            python3 -m script.hassfest --action validate --integration-path /workspace/custom_components/xb
+          '

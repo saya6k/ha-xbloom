@@ -1,7 +1,7 @@
 # Must match the devcontainer image tag and hacs.json's `homeassistant` floor
 # — one version string across all three. The devcontainer and CI use the
 # image's preinstalled copy because dev nightlies may not be on PyPI yet.
-homeassistant>=2026.11.0b0
+homeassistant>=2027.1.0.dev202612200214
 pytest
 
 # Transitive imports of HA's `usb` integration, reached as soon as a test
