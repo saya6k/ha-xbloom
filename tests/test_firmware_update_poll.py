@@ -10,6 +10,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from homeassistant.components.update import UpdateEntityFeature
+
 from custom_components.xb import update as update_platform
 from custom_components.xb.models.j15.update import XBloomFirmwareUpdateEntity
 
@@ -24,3 +26,16 @@ def test_first_check_runs_when_the_entity_is_added():
     entity.async_schedule_update_ha_state = Mock()
     asyncio.run(entity.async_added_to_hass())
     entity.async_schedule_update_ha_state.assert_called_once_with(force_refresh=True)
+
+
+def test_full_release_notes_are_offered_without_an_install_button():
+    # HA only calls async_release_notes() when RELEASE_NOTES is declared.
+    entity = XBloomFirmwareUpdateEntity(Mock(), SimpleNamespace(entry_id="e"))
+    entity._latest = {
+        "version": "V12.0D.500",
+        "release_notes": "1. First\n2. Second",
+        "download_url": "https://example.com/firmware.bin",
+    }
+    assert entity.supported_features == UpdateEntityFeature.RELEASE_NOTES
+    assert asyncio.run(entity.async_release_notes()) == "1. First\n2. Second"
+    assert not entity.release_url.endswith(".bin")
