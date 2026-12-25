@@ -14,7 +14,11 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
+from homeassistant.components.update import (
+    UpdateDeviceClass,
+    UpdateEntity,
+    UpdateEntityFeature,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -27,6 +31,13 @@ from .coordinator import XBloomCoordinator, _firmware_build
 
 _LOGGER = logging.getLogger(__name__)
 
+# The API's own link is the raw .bin, which would download on click.
+_RELEASE_URL = (
+    "https://tbdxsupport.zendesk.com/hc/en-us/sections/"
+    "25914689676443-xBloom-Studio-Firmware-Update-Summary"
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
@@ -38,9 +49,9 @@ async def async_setup_entry(
 
 class XBloomFirmwareUpdateEntity(CoordinatorEntity[XBloomCoordinator], UpdateEntity):
     """Reports current vs. actual-latest firmware, fetched live from
-    xBloom's own update-check API. No ``install()`` — ``_attr_supported_features``
-    is deliberately left at its default (0), so HA shows no update button,
-    only the version comparison + release notes.
+    xBloom's own update-check API. No ``install()`` — ``INSTALL`` is
+    deliberately left out of ``_attr_supported_features``, so HA shows no
+    update button, only the version comparison + release notes.
 
     ``installed_version`` tracks the BLE coordinator (push updates, no
     polling needed for that half). The "what's the latest" half is a
@@ -55,6 +66,7 @@ class XBloomFirmwareUpdateEntity(CoordinatorEntity[XBloomCoordinator], UpdateEnt
     _attr_unique_id = "xbloom_firmware_update"
     _attr_device_class = UpdateDeviceClass.FIRMWARE
     _attr_should_poll = True
+    _attr_supported_features = UpdateEntityFeature.RELEASE_NOTES
 
     def __init__(self, coordinator: XBloomCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
@@ -90,7 +102,7 @@ class XBloomFirmwareUpdateEntity(CoordinatorEntity[XBloomCoordinator], UpdateEnt
 
     @property
     def release_url(self) -> str | None:
-        return self._latest["download_url"] if self._latest else None
+        return _RELEASE_URL if self._latest else None
 
     async def async_release_notes(self) -> str | None:
         return self._latest["release_notes"] if self._latest else None
