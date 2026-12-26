@@ -220,9 +220,12 @@ no resends, and the reassembled body matched the published file byte for byte.
 The iOS app wrote 16 bytes at a time, not 64. The transfer took 2 min 4 s from
 the `8101` ACK to the final `ACK`, which was a bare `06`; `MD5_OK` never
 appeared. The phone was connected again 38 s later, and `RD_MachineInfo` then
-reported `V12.0D.530`. About 24 s after that the machine sent alarm 6148 and
-showed screens `0x0E`, `0x48`, `0x46` and `0x47`, then pushed its units (8015)
-and returned to home. What those screens show is not confirmed.
+reported `V12.0D.530`. The machine then asked for a "CHECK" on its own screen.
+The user pressed it with the tank empty and got "NO WATER", then "CHECK"
+again; the second press, with water in the tank, passed. On the wire this was
+alarm 6148 and screens `0x0E`, `0x48`, `0x46` and `0x47`, then the units push
+(8015) and home. So 6148 here meant no water, and no 40522 was sent. Which
+code belongs to which screen is not confirmed.
 
 **Differences from standard YMODEM** — a stock library will not match:
 
