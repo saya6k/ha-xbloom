@@ -1939,7 +1939,7 @@ class XBloomPanel extends HTMLElement {
         <div class="field-grid">
           ${tea ? "" : field("dose_g", "dose", 'min="1" max="100" step="0.1"', "g")}
           ${tea ? "" : field("ratio", "ratio", 'min="1" max="50" step="0.1"', "1:x")}
-          ${tea ? "" : field("grind_size", "grind", 'min="1" max="80" step="1"')}
+          ${tea ? "" : field("grind_size", "grind", 'min="0" max="80" step="1"')}
           ${tea ? "" : field("rpm", "rpm", 'min="60" max="120" step="10"')}
           ${field("bypass_volume", "bypass_volume", 'min="0" max="200" step="1"', "ml")}
           ${field("bypass_temperature", "bypass_temperature", 'min="0" max="100" step="1"', "°C")}

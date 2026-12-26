@@ -258,9 +258,12 @@ def cloud_recipe_to_local(cloud: dict) -> dict:
     # 40°C with the flag off), and the app sends zeros unless it's 1
     # (PodsDetailActivity.sendBypassJ15). Absent flag = trust the values.
     bypass_on = cloud.get("isEnableBypassWater") in (None, 1)
+    # isSetGrinderSize gates grinderSize the same way: a no-grind recipe keeps
+    # its old size, and the app grinds only on 1. Locally 0 means no grind.
+    grind_on = cloud.get("isSetGrinderSize") in (None, 1)
     return {
         "name": str(cloud.get("theName") or "Imported Recipe"),
-        "grind_size": int(cloud.get("grinderSize", 50) or 0),
+        "grind_size": int(cloud.get("grinderSize", 50) or 0) if grind_on else 0,
         "rpm": int(cloud.get("rpm", 80) or 0),
         "dose_g": dose_g,
         "ratio": ratio,

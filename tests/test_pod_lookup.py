@@ -110,6 +110,22 @@ def test_disabled_bypass_drops_its_stale_values(monkeypatch):
     assert recipe["bypass_temperature"] == 0
 
 
+@pytest.mark.parametrize(("flag", "expected"), [({"isSetGrinderSize": 1}, 70),
+                                                ({"isSetGrinderSize": 2}, 0),
+                                                ({}, 70)])
+def test_no_grind_flag_drops_the_stale_grind_size(monkeypatch, flag, expected):
+    # Live 2026-12-26: a water-only recipe (flag 2, grinderSize still 70)
+    # imported as a grind recipe and started the grinder.
+    client, _ = _client(monkeypatch, {
+        "result": "success",
+        "recipeVo": {"theName": "Water", "cupType": 3, "dose": 5.0, "grandWater": 20.0,
+                     "grinderSize": 70.0, "rpm": 120, "pourList": [_pour(100.0)], **flag},
+    })
+    recipe = asyncio.run(client.fetch_shared_recipe("abc="))
+    assert recipe["grind_size"] == expected
+    assert recipe["dose_g"] == 5.0
+
+
 def test_recipe_card_omits_na_fields_and_lists_every_recipe(monkeypatch):
     client, _ = _client(monkeypatch, CARD_RESPONSE)
     detail = asyncio.run(client.fetch_pod_detail("XB0001"))
