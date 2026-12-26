@@ -2447,12 +2447,14 @@ const STYLE = `
     border-radius: 999px; padding: 5px 12px; background: var(--xb-card); font-size: 13px; white-space: nowrap; }
   .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--xb-muted); }
   .chip.on .dot { background: var(--xb-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--xb-ok) 25%, transparent); }
-  .nav { display: flex; gap: 4px; justify-content: center; padding: 12px 16px 0; position: sticky; top: var(--header-height, 56px); z-index: 2; }
+  .nav { display: flex; gap: 4px; justify-content: center; padding: 12px 16px; position: sticky; top: var(--header-height, 56px); z-index: 2;
+    background: color-mix(in srgb, var(--xb-bg) 88%, transparent);
+    backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); }
   .nav-item { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent;
     padding: 9px 16px; border-radius: 999px; color: var(--xb-muted); font-size: 14px; font-weight: 500; }
   .nav-item svg { width: 14px; height: 14px; }
   .nav-item.active { background: var(--xb-text); color: var(--xb-bg); }
-  .content { max-width: 1180px; margin: 0 auto; padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 16px;
+  .content { max-width: 1180px; margin: 0 auto; padding: 8px 24px 40px; display: flex; flex-direction: column; gap: 16px;
     padding-bottom: calc(40px + var(--xb-nav-h)); }
 
   /* ---- type + small parts */
