@@ -86,26 +86,45 @@ class XBloomFirmwareUpdateEntity(CoordinatorEntity[XBloomCoordinator], UpdateEnt
         return self.coordinator.data.get("version") or None
 
     @property
-    def latest_version(self) -> str | None:
+    def _published(self) -> dict | None:
+        """The polled release, or None when the machine already runs a newer
+        one: xBloom's API can lag behind the firmware its app installs.
+
+        Compared on read, not in async_update(): the startup poll usually
+        finishes before the machine has reported its version, and the
+        machine can be updated between two daily polls. HA can't catch it
+        either — it can't order "V12.0D.NNN" strings, so any difference
+        shows as an available update."""
         if self._latest is None:
-            # Never successfully polled yet — report "up to date" rather
-            # than guessing at a version we don't actually know.
-            return self.installed_version
-        return self._latest["version"]
+            return None
+        installed = _firmware_build(self.installed_version)
+        latest = _firmware_build(self._latest["version"])
+        if installed is not None and latest is not None and latest < installed:
+            return None
+        return self._latest
+
+    @property
+    def latest_version(self) -> str | None:
+        # Nothing to offer: report "up to date" rather than guessing at a
+        # version we don't actually know.
+        published = self._published
+        return published["version"] if published else self.installed_version
 
     @property
     def release_summary(self) -> str | None:
-        if not self._latest:
+        published = self._published
+        if not published:
             return None
-        notes = self._latest["release_notes"]
+        notes = published["release_notes"]
         return notes.splitlines()[0] if notes else None
 
     @property
     def release_url(self) -> str | None:
-        return _RELEASE_URL if self._latest else None
+        return _RELEASE_URL if self._published else None
 
     async def async_release_notes(self) -> str | None:
-        return self._latest["release_notes"] if self._latest else None
+        published = self._published
+        return published["release_notes"] if published else None
 
     async def async_update(self) -> None:
         """Slow poll (SCAN_INTERVAL) against xBloom's live firmware-check
@@ -114,16 +133,5 @@ class XBloomFirmwareUpdateEntity(CoordinatorEntity[XBloomCoordinator], UpdateEnt
         latest = await self.coordinator.cloud_client.get_latest_firmware()
         if latest is None:
             _LOGGER.debug("Firmware update check failed or returned nothing; keeping last known")
-            return
-        current_build = _firmware_build(self.installed_version)
-        latest_build = _firmware_build(latest["version"])
-        if current_build is not None and latest_build is not None and latest_build < current_build:
-            # A live "latest" older than what's installed means our parse
-            # of one side is wrong, not that firmware time-traveled
-            # backwards — don't show a nonsensical downgrade prompt.
-            _LOGGER.warning(
-                "Firmware check returned %s, older than installed %s — ignoring",
-                latest["version"], self.installed_version,
-            )
             return
         self._latest = latest
