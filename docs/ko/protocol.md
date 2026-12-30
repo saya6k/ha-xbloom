@@ -161,7 +161,7 @@ header(0x58 0x02) | dev_id | type | cmd(2, LE) | len(4, LE) | const(0x01) | payl
 | 40520 | `RD_BYPASS` | — | Present, 페이로드 없음 확인 | 디컴파일로 확인된 페이로드 없는 UI 펄스, 노출할 상태 없음 |
 | 40521 | `RD_MachineInfo` | 고정 오프셋 구조체 | Active | 연결 시점 스냅샷: 일련 번호, 펌웨어, 모드, 급수 정상 비트, 굵기/전압; 일부 펌웨어에서는 아예 오지 않을 수 있음 — coordinator가 재시도 후 폴백 |
 | 40522 | `RD_ErrorLackOfWater` | LE u32 (0=비어있음, 1=보충됨) | Active | 양방향 — 일회성 에러가 아님, "water-level" 처리 참고 |
-| 40523 | `RD_WATER_VOLUME` | LE u32 | Telemetry | 실시간 물통 수위 |
+| 40523 | `RD_WATER_VOLUME` | float32 (÷1000 → mL) | Telemetry | 누적 물 투입량 (브루어 유량계, 1/1000 mL·g 단위 — 예: 35000.0 → 35.0 mL). 깨어 있을 때 ~5–10 Hz로 스트리밍되고 절전 중에는 중단됨(20501과 다름); 절전 중이나 연결 해제 시 알 수 없음으로 보고 |
 | 40525 | `RD_EASYMODE_RECIPE_NUM` | — | Present, unconfirmed | 핸들러 없음 |
 | 40526 | `RD_CurrentGrinder` | LE u32, `-30` 오프셋 | Active | 8105와 동일 값; `is_calibrating_grinder` 중 `raw == 85`가 실제 캘리브레이션 완료 신호 |
 | 40527 | `RD_BeforeVibration` | — | Present, 페이로드 없음 확인 | 디컴파일로 확인된 페이로드 없는 펄스 |

@@ -11,6 +11,7 @@ from homeassistant.const import (
     UnitOfElectricPotential,
     UnitOfMass,
     UnitOfTemperature,
+    UnitOfVolume,
     UnitOfVolumeFlowRate,
 )
 from homeassistant.core import HomeAssistant
@@ -33,6 +34,7 @@ async def async_setup_entry(
             XBloomWeightSensor(coordinator, entry),
             XBloomBrewerTempSensor(coordinator, entry),
             XBloomFlowRateSensor(coordinator, entry),
+            XBloomWaterPouredSensor(coordinator, entry),
             XBloomSerialNumberSensor(coordinator, entry),
             *(XBloomEasySlotSensor(coordinator, entry, slot) for slot in ("A", "B", "C")),
             XBloomLiveGrindSizeSensor(coordinator, entry),
@@ -133,6 +135,24 @@ class XBloomFlowRateSensor(_XBloomSensor):
     @property
     def native_value(self) -> float:
         return float(self.coordinator.flow_rate)
+
+
+class XBloomWaterPouredSensor(_XBloomSensor):
+    """Cumulative water dispensed (mL) reported by the brewer (cmd 40523)."""
+
+    _attr_translation_key = "water_poured"
+    _attr_unique_id = "xbloom_water_poured"
+    _attr_device_class = SensorDeviceClass.VOLUME
+    _attr_native_unit_of_measurement = UnitOfVolume.MILLILITERS
+    _attr_suggested_display_precision = 1
+
+    @property
+    def device_info(self) -> ChildDeviceInfo:
+        return self.coordinator.brewer_device_info
+
+    @property
+    def native_value(self) -> float | None:
+        return self.coordinator.data.get("water_poured")
 
 
 class XBloomSerialNumberSensor(_XBloomSensor):

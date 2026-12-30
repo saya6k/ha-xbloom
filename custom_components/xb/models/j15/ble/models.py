@@ -64,6 +64,9 @@ class BrewerStatus:
     temperature: float = 0.0
     target_temperature: float = 92.0
     mode: int = 0
+    # Cumulative dispensed water (mL) from RD_WATER_VOLUME (40523); None
+    # until the first valid frame arrives or after entering sleep.
+    water_poured: float | None = None
 
 
 @dataclass

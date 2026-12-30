@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import struct
 import time
 from collections.abc import Callable
@@ -239,6 +240,12 @@ HANDSHAKE_DATA = [185, 1]
 # app's weight is the identical float32 (WeightBleModel.intBitsToFloat).
 _WEIGHT_GLITCH_LIMIT = 300.0
 _WEIGHT_GLITCH_ESCAPE_COUNT = 4
+
+# Bounds for RD_WATER_VOLUME (40523) after dividing by 1000 (mL). Small
+# negative drift clamps to 0.0; anything outside is rejected so a corrupt
+# float doesn't overwrite the last valid reading.
+_WATER_POURED_MIN_ML = -0.5
+_WATER_POURED_MAX_ML = 5000.0
 
 _NOTIFICATION_MAP = {
     # 9003 has never been seen firing on this firmware; 40506 is the
@@ -1066,7 +1073,11 @@ class XBloomClient:
             st.state = DeviceState.BREWING
         elif response == Response.WATER_VOLUME:
             if len(payload) >= 4:
-                st.water_volume = int(struct.unpack_from("<f", payload, 0)[0])
+                raw = struct.unpack_from("<f", payload, 0)[0]
+                if math.isfinite(raw):
+                    ml = raw / 1000.0
+                    if _WATER_POURED_MIN_ML <= ml <= _WATER_POURED_MAX_ML:
+                        st.brewer.water_poured = round(max(0.0, ml), 2)
         elif response == Response.IN_BREWER:
             # Knob-driven pour-page ENTRY snapshot (hardware 2026-07-20, T2
             # capture): 4× LE u32 (volume, temp_c, pattern, temp_c again).
@@ -1146,6 +1157,7 @@ class XBloomClient:
             st.is_calibrating_grinder = True
         elif response == Response.MACHINE_SLEEPING:
             st.is_sleeping = True
+            st.brewer.water_poured = None
         elif response in (Response.MACHINE_NOT_SLEEPING, Response.MACHINE_ACTIVITY):
             st.is_sleeping = False
         elif response == Response.BREWER_MODE:

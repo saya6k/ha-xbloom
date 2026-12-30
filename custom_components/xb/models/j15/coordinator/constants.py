@@ -123,6 +123,7 @@ DEFAULT_STATE: dict[str, Any] = {
     # None (unknown), not 0.0 -- without a link there is no reading, and 0.0
     # would look like a real empty scale.
     "weight": None,
+    "water_poured": None,
     "temperature": None,
     "state": "unknown",
     "operation": None,

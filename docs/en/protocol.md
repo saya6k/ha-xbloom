@@ -166,7 +166,7 @@ from the name alone.
 | 40520 | `RD_BYPASS` | — | Present, confirmed payload-less | decompile-confirmed a payload-less UI pulse, no state to expose |
 | 40521 | `RD_MachineInfo` | fixed-offset struct | Active | connect-time snapshot: serial, firmware, mode, water-level-ok bit, grind-size/voltage; may never arrive on some firmwares — the coordinator retries and falls back |
 | 40522 | `RD_ErrorLackOfWater` | LE u32 (0=empty, 1=refilled) | Active | bidirectional — not a one-shot error, see `water-level` handling |
-| 40523 | `RD_WATER_VOLUME` | LE u32 | Telemetry | live tank volume |
+| 40523 | `RD_WATER_VOLUME` | float32 (÷1000 → mL) | Telemetry | cumulative water dispensed (brewer flowmeter, in thousandths of a mL/g — e.g. 35000.0 → 35.0 mL). Streams at ~5–10 Hz while awake and stops while sleeping (unlike 20501); reported as unknown while sleeping or disconnected |
 | 40525 | `RD_EASYMODE_RECIPE_NUM` | — | Present, unconfirmed | no handler |
 | 40526 | `RD_CurrentGrinder` | LE u32, `-30` offset | Active | parity with 8105; `raw == 85` while `is_calibrating_grinder` is the real calibration-complete signal |
 | 40527 | `RD_BeforeVibration` | — | Present, confirmed payload-less | decompile-confirmed payload-less pulse |

@@ -288,6 +288,9 @@
       "flow_rate": {
         "name": "유속"
       },
+      "water_poured": {
+        "name": "물 투입량"
+      },
       "serial_number": {
         "name": "일련 번호"
       },
