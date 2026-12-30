@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,8 @@ import pytest
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import UnitOfVolume
 
+from custom_components.xb.const import DATA_COORDINATOR, DOMAIN
+from custom_components.xb.models.j15 import sensor as j15_sensor
 from custom_components.xb.models.j15.ble.client import XBloomClient
 from custom_components.xb.models.j15.ble.models import DeviceStatus
 from custom_components.xb.models.j15.coordinator import XBloomCoordinator
@@ -84,6 +87,36 @@ def test_zero_and_small_negative_drift_clamp_to_zero():
     client._on_notification(None, bytearray(_frame(40523, struct.pack("<f", -10.0))))
     assert client.status.brewer.water_poured == 0.0
 
+    client._on_notification(None, bytearray(_frame(40523, struct.pack("<f", -0.0))))
+    assert client.status.brewer.water_poured == 0.0
+    assert math.copysign(1.0, client.status.brewer.water_poured) == 1.0
+
+
+def test_inclusive_bounds_and_short_payload():
+    client = _client()
+    client._on_notification(None, bytearray(_frame(40523, struct.pack("<f", -500.0))))
+    assert client.status.brewer.water_poured == 0.0
+
+    client._on_notification(None, bytearray(_frame(40523, struct.pack("<f", 5_000_000.0))))
+    assert client.status.brewer.water_poured == 5000.0
+
+    # Short (<4 byte) payload must not raise or clobber the last valid value.
+    client._on_notification(None, bytearray(_frame(40523, b"\x00\x01\x02")))
+    assert client.status.brewer.water_poured == 5000.0
+
+
+def test_single_rounding_happens_in_coordinator_only():
+    # 35146.0 / 1000 = 35.146 -> must round once to 35.1, not 35.15 -> 35.2.
+    client = _client()
+    client._on_notification(None, bytearray(_frame(40523, struct.pack("<f", 35146.0))))
+    assert client.status.brewer.water_poured == pytest.approx(35.146, rel=1e-5)
+
+    awake = _AsleepClient()
+    awake._sleeping = False
+    awake.status = client.status
+    data = asyncio.run(_tick(_full_path_coordinator(awake)))
+    assert data["water_poured"] == 35.1
+
 
 @pytest.mark.parametrize(
     "bad_raw",
@@ -115,7 +148,7 @@ def test_machine_info_water_volume_stays_isolated_from_water_poured():
     assert client.status.brewer.water_poured == 35.0
 
 
-def test_machine_sleeping_clears_water_poured():
+def test_machine_sleeping_clears_and_ignores_stray_40523_until_fresh_frame():
     client = _client()
     client._on_notification(None, bytearray(_GOLDEN_35ML_FRAME))
     assert client.status.brewer.water_poured == 35.0
@@ -123,6 +156,25 @@ def test_machine_sleeping_clears_water_poured():
     client._on_notification(None, bytearray(_frame(8009)))
     assert client.status.is_sleeping is True
     assert client.status.brewer.water_poured is None
+
+    # Stray in-flight 40523 while asleep must be ignored.
+    client._on_notification(None, bytearray(_GOLDEN_35ML_FRAME))
+    assert client.status.brewer.water_poured is None
+
+    # Waking via 8011 leaves water_poured None until a fresh 40523 arrives.
+    client._on_notification(None, bytearray(_frame(8011)))
+    assert client.status.is_sleeping is False
+    assert client.status.brewer.water_poured is None
+
+    # Same if woken by 8023 after another sleep.
+    client._on_notification(None, bytearray(_GOLDEN_35ML_FRAME))
+    client._on_notification(None, bytearray(_frame(8009)))
+    client._on_notification(None, bytearray(_frame(8023, struct.pack("<I", 0x01))))
+    assert client.status.is_sleeping is False
+    assert client.status.brewer.water_poured is None
+
+    client._on_notification(None, bytearray(_GOLDEN_35ML_FRAME))
+    assert client.status.brewer.water_poured == 35.0
 
 
 def test_coordinator_water_poured_and_status_summary():
@@ -164,14 +216,27 @@ def test_sensor_metadata_and_translations_contract():
     brewer_info = {"identifiers": {("xb", "brewer_1")}}
     sensor = _sensor({**DEFAULT_STATE, "connected": True, "water_poured": 35.0}, brewer_info)
 
+    assert sensor.translation_key == "water_poured"
+    assert sensor._attr_unique_id == "xbloom_water_poured"
     assert sensor.native_value == 35.0
     assert sensor.device_class == SensorDeviceClass.VOLUME
     assert sensor.native_unit_of_measurement == UnitOfVolume.MILLILITERS
+    assert sensor.state_class is None
     assert sensor.suggested_display_precision == 1
     assert sensor.device_info is brewer_info
     assert not hasattr(sensor, "_attr_name")
     assert not hasattr(sensor, "_attr_icon")
 
-    icons_path = Path(__file__).resolve().parent.parent / "custom_components" / "xb" / "icons.json"
-    icons = json.loads(icons_path.read_text())
+    root = Path(__file__).resolve().parent.parent / "custom_components" / "xb"
+    icons = json.loads((root / "icons.json").read_text())
     assert icons["entity"]["sensor"]["water_poured"]["default"] == "mdi:water"
+    for fname in ("strings.json", "translations/en.json", "translations/ko.json"):
+        data = json.loads((root / fname).read_text())
+        assert data["entity"]["sensor"]["water_poured"]["name"], fname
+
+    added = []
+    coord = SimpleNamespace()
+    hass = SimpleNamespace(data={DOMAIN: {"entry1": {DATA_COORDINATOR: coord}}})
+    entry = SimpleNamespace(entry_id="entry1")
+    asyncio.run(j15_sensor.async_setup_entry(hass, entry, added.extend))
+    assert any(isinstance(ent, XBloomWaterPouredSensor) for ent in added)

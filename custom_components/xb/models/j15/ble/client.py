@@ -1072,12 +1072,14 @@ class XBloomClient:
             st.brewer.is_running = True
             st.state = DeviceState.BREWING
         elif response == Response.WATER_VOLUME:
-            if len(payload) >= 4:
+            # Ignore stray frames arriving right after 8009 (MACHINE_SLEEPING)
+            # so they can't repopulate water_poured before wake.
+            if not st.is_sleeping and len(payload) >= 4:
                 raw = struct.unpack_from("<f", payload, 0)[0]
                 if math.isfinite(raw):
                     ml = raw / 1000.0
                     if _WATER_POURED_MIN_ML <= ml <= _WATER_POURED_MAX_ML:
-                        st.brewer.water_poured = round(max(0.0, ml), 2)
+                        st.brewer.water_poured = 0.0 if ml <= 0.0 else ml
         elif response == Response.IN_BREWER:
             # Knob-driven pour-page ENTRY snapshot (hardware 2026-07-20, T2
             # capture): 4× LE u32 (volume, temp_c, pattern, temp_c again).
