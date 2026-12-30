@@ -257,3 +257,38 @@ def test_panel_calls_this_integrations_services():
 
     calls = set(re.findall(r'this\._call\("([a-z_]+)", service', JS))
     assert calls == {DOMAIN}
+
+
+def test_water_poured_is_live_and_brew_chart_is_self_contained():
+    """sensor.water_poured streams at 5–10 Hz, so it must live in LIVE_KEYS
+    to update in place without full re-renders. Its chart is inline SVG with
+    no external library imports."""
+    from homeassistant.const import UnitOfVolume
+
+    m = re.search(r"const LIVE_KEYS = \[(.*?)\];", JS, re.S)
+    assert m, "LIVE_KEYS not found"
+    assert '"sensor.water_poured"' in m.group(1)
+
+    en_block = re.search(r"const STRINGS = \{\s*en: \{(.*?)\n  \},", JS, re.S)
+    ko_block = re.search(r"\n  ko: \{(.*?)\n  \},", JS, re.S)
+    assert en_block and ko_block, "STRINGS en/ko blocks not found"
+    for key in ("water_poured", "coffee_yield", "brew_curve"):
+        assert re.search(rf"\b{key}:", en_block.group(1)), f"en missing {key}"
+        assert re.search(rf"\b{key}:", ko_block.group(1)), f"ko missing {key}"
+
+    ml_per = re.search(r"const ML_PER = \{(.*?)\};", JS, re.S)
+    assert ml_per, "ML_PER not found"
+    for unit in (
+        UnitOfVolume.MILLILITERS,
+        UnitOfVolume.LITERS,
+        UnitOfVolume.FLUID_OUNCES,
+        UnitOfVolume.GALLONS,
+    ):
+        assert unit in ml_per.group(1), f"ML_PER missing {unit}"
+
+    svg_block = re.search(r'<svg viewBox="0 0 320 108"[^>]*>(.*?)</svg>', JS, re.S)
+    assert svg_block and "<text" not in svg_block.group(1)
+    assert "non-scaling-stroke" in JS
+
+    assert "cdn.jsdelivr.net" not in JS
+    assert "chart.js" not in JS.lower()

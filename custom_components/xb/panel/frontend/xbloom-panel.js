@@ -30,7 +30,7 @@ const STRINGS = {
     grind_armed_hint: "The grind page is open on the machine. Add your beans, then start.",
     busy_hint: "Finish or cancel the current operation first.",
     water_low: "Water tank is low", problem: "The machine reports a problem",
-    weight: "Weight", brewer_temp: "Water temp", flow: "Flow",
+    weight: "Weight", water_poured: "Water poured", coffee_yield: "Cup yield", brew_curve: "Brew curve", brewer_temp: "Water temp", flow: "Flow",
     target: "Target",
     search: "Search recipes", all: "All", coffee: "Coffee", tea: "Tea",
     new_recipe: "New recipe", empty_recipes: "No recipes match.",
@@ -143,7 +143,7 @@ const STRINGS = {
     grind_armed_hint: "머신에 분쇄 화면이 열렸습니다. 원두를 넣은 뒤 시작하세요.",
     busy_hint: "진행 중인 작업을 끝내거나 취소한 뒤 사용하세요.",
     water_low: "물통의 물이 부족합니다", problem: "머신이 문제를 보고했습니다",
-    weight: "무게", brewer_temp: "물 온도", flow: "유속",
+    weight: "무게", water_poured: "물 투입량", coffee_yield: "컵 추출액", brew_curve: "추출 그래프", brewer_temp: "물 온도", flow: "유속",
     target: "목표",
     search: "레시피 검색", all: "전체", coffee: "커피", tea: "차",
     new_recipe: "새 레시피", empty_recipes: "일치하는 레시피가 없습니다.",
@@ -251,9 +251,13 @@ const BUSY_STATES = new Set([
 const PAUSABLE_STATES = new Set(["starting", "grinding", "brewing", "paused"]);
 const ARMED_STATES = new Set(["armed_recipe", "recipe_loaded", "awaiting_confirm"]);
 const IDLE_STATES = new Set(["idle", "ready", "sleeping", "unknown", "unavailable"]);
+const RING_PROGRESS_STATES = new Set(["brewing", "paused", "ready", "complete"]);
+const CHART_RECORD_STATES = new Set(["brewing"]);
+const CHART_PAUSE_STATES = new Set(["paused", "water_shortage"]);
+const CHART_DONE_STATES = new Set(["ready", "complete"]);
 // Fast-moving telemetry — updated in place, never triggers a re-render.
 const LIVE_KEYS = [
-  "sensor.weight", "sensor.brewer_temperature", "sensor.flow_rate",
+  "sensor.weight", "sensor.water_poured", "sensor.brewer_temperature", "sensor.flow_rate",
   "sensor.live_grind_size", "sensor.live_grind_speed", "sensor.voltage_raw",
 ];
 
@@ -298,6 +302,7 @@ const endLabel = (v, min, max, unit) =>
 const toCelsius = (v, unit) => (unit === "°F" ? ((Number(v) - 32) * 5) / 9 : Number(v));
 // Scale weight in grams, for comparing against a recipe's water (ml ≈ g).
 const GRAMS_PER = { g: 1, kg: 1000, mg: 0.001, oz: 28.3495, lb: 453.592 };
+const ML_PER = { mL: 1, ml: 1, L: 1000, l: 1000, "fl. oz.": 29.5735, gal: 3785.41 };
 const tempToSlider = (t) => (t <= 20 ? 39 : t >= 98 ? 96 : Math.min(95, Math.max(40, t)));
 const sliderToTemp = (s) => (s <= 39 ? 20 : s >= 96 ? 98 : s);
 
@@ -447,6 +452,7 @@ class XBloomPanel extends HTMLElement {
     // integration page opens this panel instead of the flow dialog.
     // { id, step, values, busy } while open.
     this._flow = null;
+    this._brewChart = { entryId: null, startedAt: 0, lastAt: 0, pausedAt: 0, pausedMs: 0, points: [], active: false };
   }
 
   set hass(hass) {
@@ -1384,7 +1390,10 @@ class XBloomPanel extends HTMLElement {
 
   // Progress toward the volume set on the pour page.
   _pourRing() {
-    return this._modeRing(Number(this._val("number.volume")) || 0);
+    const st = this._st("number.volume");
+    const v = st && st.state !== "" ? Number(st.state) : NaN;
+    const ml = Number.isFinite(v) ? v * (ML_PER[st.attributes.unit_of_measurement] ?? 1) : 0;
+    return this._modeRing(ml);
   }
 
   // Home follows whatever the machine is doing: a pour, grind or scale page
@@ -1399,7 +1408,10 @@ class XBloomPanel extends HTMLElement {
     if (this._manualActive("pour")) {
       body = `
         ${this._pourRing()}
-        <div class="stats">${stat("flow", "–", "sensor.flow_rate")}</div>
+        <div class="stats">
+          ${this._eid("sensor.water_poured") ? stat("water_poured", "–", "sensor.water_poured") : ""}
+          ${stat("flow", "–", "sensor.flow_rate")}
+        </div>
         <div class="mode-controls">
           ${this._numberControl("number.volume", "volume")}
           ${this._numberControl("number.temperature", "temperature")}
@@ -1495,7 +1507,28 @@ class XBloomPanel extends HTMLElement {
           <ol class="stages">${STAGES
             .map((s, i) => `<li class="${stage === i ? "active" : stage > i ? "done" : ""}">${ICONS[s]}<span>${this._t(`stage_${s}`)}</span></li>`)
             .join("")}</ol>
-          ${this._eid("sensor.brewer_temperature") || this._eid("sensor.flow_rate") ? `<div class="stats">
+          ${stage !== undefined && this._eid("sensor.water_poured") ? `<div class="brew-chart" data-brew-chart data-target="${target}" hidden>
+            <div class="brew-chart-head">
+              <span class="label">${this._t("brew_curve")}</span>
+              <span class="brew-legend">
+                <span class="leg-water"><i></i>${this._t("water_poured")}</span>
+                <span class="leg-yield"><i></i>${this._t("coffee_yield")}</span>
+              </span>
+              <span class="brew-time" data-chart-time>0:00</span>
+            </div>
+            <div class="brew-chart-plot">
+              <span class="chart-ymax" data-chart-ymax></span>
+              <svg viewBox="0 0 320 108" preserveAspectRatio="none" aria-hidden="true">
+                <line class="grid" x1="0" y1="14" x2="320" y2="14"/>
+                <line class="grid" x1="0" y1="54" x2="320" y2="54"/>
+                <line class="grid" x1="0" y1="94" x2="320" y2="94"/>
+                <polyline class="line-water" data-chart-water points=""/>
+                <polyline class="line-yield" data-chart-yield points=""/>
+              </svg>
+            </div>
+          </div>` : ""}
+          ${this._eid("sensor.water_poured") || this._eid("sensor.brewer_temperature") || this._eid("sensor.flow_rate") ? `<div class="stats">
+            ${this._eid("sensor.water_poured") ? `<div><span class="label">${this._t("water_poured")}</span><span class="stat" data-live="sensor.water_poured">–</span></div>` : ""}
             ${this._eid("sensor.brewer_temperature") ? `<div><span class="label">${this._t("brewer_temp")}</span><span class="stat" data-live="sensor.brewer_temperature" data-live-fmt="temp">–</span></div>` : ""}
             ${this._eid("sensor.flow_rate") ? `<div><span class="label">${this._t("flow")}</span><span class="stat" data-live="sensor.flow_rate">–</span></div>` : ""}
           </div>` : ""}
@@ -2322,11 +2355,116 @@ class XBloomPanel extends HTMLElement {
   // 1 g ≈ 1 ml, which is what the machine shows in ml mode. A running
   // recipe and the grind page follow the app's AutoActivity/GrinderActivity
   // instead (weightUnit()): ml mode reads in g there, only oz is converted.
-  _weightLabel(brewing = false) {
+  _scaleWeightGrams() {
     const st = this._st("sensor.weight");
     const v = Number(st?.state);
-    if (!st || !Number.isFinite(v)) return null;
-    const grams = v * (GRAMS_PER[st.attributes.unit_of_measurement] ?? 1);
+    if (!st || st.state === "" || !Number.isFinite(v)) return null;
+    return v * (GRAMS_PER[st.attributes.unit_of_measurement] ?? 1);
+  }
+
+  _waterPouredMl() {
+    const st = this._st("sensor.water_poured");
+    const v = Number(st?.state);
+    if (!st || st.state === "" || !Number.isFinite(v)) return null;
+    return v * (ML_PER[st.attributes.unit_of_measurement] ?? 1);
+  }
+
+  _syncBrewChartState() {
+    const chart = this._brewChart;
+    const reset = () => {
+      chart.startedAt = 0;
+      chart.lastAt = 0;
+      chart.pausedAt = 0;
+      chart.pausedMs = 0;
+      chart.points = [];
+      chart.active = false;
+    };
+    if (this._entryId !== chart.entryId) {
+      chart.entryId = this._entryId;
+      reset();
+    }
+    if (this._manualActive("pour") || this._manualActive("grind")) {
+      reset();
+      return;
+    }
+    const state = this._state;
+    const now = performance.now();
+    if (CHART_RECORD_STATES.has(state) && this._eid("sensor.water_poured")) {
+      if (!chart.active) {
+        reset();
+        chart.active = true;
+        chart.startedAt = now;
+      } else if (chart.pausedAt) {
+        chart.pausedMs += Math.max(0, now - chart.pausedAt);
+        chart.pausedAt = 0;
+      }
+      if (chart.points.length >= 600) return;
+      if (chart.lastAt !== 0 && now - chart.lastAt < 900) return;
+      const water = this._waterPouredMl();
+      const weight = this._scaleWeightGrams();
+      if (water == null && weight == null) return;
+      const prevWater = chart.points.reduceRight((acc, p) => (acc != null ? acc : p.water), null);
+      if (water != null && prevWater != null && prevWater >= 5 && water < prevWater - 5) {
+        chart.startedAt = now;
+        chart.pausedAt = 0;
+        chart.pausedMs = 0;
+        chart.points = [];
+      }
+      chart.points.push({
+        t: Math.max(0, (now - chart.startedAt - chart.pausedMs) / 1000),
+        water: water != null ? Math.max(0, water) : null,
+        weight: weight != null ? Math.max(0, weight) : null,
+      });
+      chart.lastAt = now;
+    } else if (CHART_PAUSE_STATES.has(state)) {
+      if (chart.active) {
+        if (!chart.pausedAt) chart.pausedAt = now;
+      } else {
+        reset();
+      }
+    } else if (CHART_DONE_STATES.has(state)) {
+      chart.active = false;
+      chart.pausedAt = 0;
+    } else {
+      reset();
+    }
+  }
+
+  _updateBrewChart() {
+    const box = this.shadowRoot?.querySelector("[data-brew-chart]");
+    if (!box) return;
+    const pts = this._brewChart.points;
+    if (pts.length < 2) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const target = Number(box.dataset.target) || 0;
+    const maxVal = Math.max(
+      target,
+      ...pts.map((p) => Math.max(p.water ?? 0, p.weight ?? 0)),
+      50,
+    );
+    const yMax = Math.ceil(maxVal / 50) * 50;
+    const lastT = pts[pts.length - 1].t;
+    const xMax = Math.max(lastT, 30);
+    const toPt = (p, v) => `${((p.t / xMax) * 320).toFixed(1)},${(94 - (Math.min(v, yMax) / yMax) * 80).toFixed(1)}`;
+    const waterPts = pts.filter((p) => p.water != null).map((p) => toPt(p, p.water)).join(" ");
+    const yieldPts = pts.filter((p) => p.weight != null).map((p) => toPt(p, p.weight)).join(" ");
+    box.querySelector("[data-chart-water]")?.setAttribute("points", waterPts);
+    box.querySelector("[data-chart-yield]")?.setAttribute("points", yieldPts);
+    const yLabel = box.querySelector("[data-chart-ymax]");
+    if (yLabel) yLabel.textContent = `${yMax} mL`;
+    const timeEl = box.querySelector("[data-chart-time]");
+    if (timeEl) {
+      const secs = Math.max(0, Math.round(lastT));
+      timeEl.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+    }
+  }
+
+  _weightLabel(brewing = false) {
+    const grams = this._scaleWeightGrams();
+    if (grams == null) return null;
     const grinding = this._state === "grinding" || this._manualActive("grind");
     switch (this._machine?.weight_unit) {
       case "ml":
@@ -2339,6 +2477,7 @@ class XBloomPanel extends HTMLElement {
   }
 
   _updateLive() {
+    this._syncBrewChartState();
     const root = this.shadowRoot;
     root.querySelectorAll("[data-live]").forEach((el) => {
       el.textContent = this._fmt(el.dataset.live);
@@ -2358,13 +2497,15 @@ class XBloomPanel extends HTMLElement {
     const ring = root.querySelector("[data-live-ring]");
     if (ring) {
       const target = Number(ring.closest(".ring").dataset.target) || 0;
-      // Target is the recipe's water in ml (≈ g); the scale may be shown in
-      // oz/lb if the user changed the entity's unit.
-      const ws = this._st("sensor.weight");
-      const w = Number(this._val("sensor.weight")) * (GRAMS_PER[ws?.attributes.unit_of_measurement] ?? 1);
-      const frac = target > 0 && Number.isFinite(w) ? Math.max(0, Math.min(1, w / target)) : 0;
+      let frac = 0;
+      if (RING_PROGRESS_STATES.has(this._state)) {
+        const poured = this._eid("sensor.water_poured") ? this._waterPouredMl() : null;
+        const progress = poured != null ? poured : this._scaleWeightGrams();
+        frac = target > 0 && progress != null ? Math.max(0, Math.min(1, progress / target)) : 0;
+      }
       ring.setAttribute("stroke-dashoffset", String(339.3 * (1 - frac)));
     }
+    this._updateBrewChart();
   }
 }
 
@@ -2520,7 +2661,24 @@ const STYLE = `
   .stages li.active { color: #c5af77; }
   .stages li.active svg { animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .45; } }
-  .stats { display: flex; gap: 40px; justify-content: center; }
+  .stats { display: flex; gap: 16px 32px; justify-content: center; flex-wrap: wrap; }
+  .brew-chart { width: 100%; max-width: 420px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08);
+    border-radius: 16px; padding: 10px 12px 8px; box-sizing: border-box; }
+  .brew-chart-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 6px; font-size: 11px; }
+  .brew-legend { display: flex; gap: 10px; margin-left: auto; color: rgba(255,255,255,.65); }
+  .brew-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .brew-legend i { width: 8px; height: 2px; border-radius: 2px; display: inline-block; }
+  .leg-water i { background: #6ea8fe; }
+  .leg-yield i { background: #c5af77; }
+  .brew-time { color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .brew-chart-plot { position: relative; }
+  .chart-ymax { position: absolute; top: 0; left: 2px; font-size: 10px; line-height: 1;
+    color: rgba(255,255,255,.45); font-variant-numeric: tabular-nums; pointer-events: none; }
+  .brew-chart svg { width: 100%; height: 96px; display: block; overflow: visible; }
+  .brew-chart .grid { stroke: rgba(255,255,255,.08); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .brew-chart polyline { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .line-water { stroke: #6ea8fe; }
+  .line-yield { stroke: #c5af77; }
   .stats > div { display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .hero .label { color: rgba(255,255,255,.45); }
   .stat { font-size: 20px; font-variant-numeric: tabular-nums; }
