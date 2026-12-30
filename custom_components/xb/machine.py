@@ -51,6 +51,8 @@ class ManualLimits:
     # (brew method, finest, coarsest) on this grind scale, for the LLM's
     # grind advice; None when no guide is known for the model's scale.
     grind_guide: tuple[tuple[str, int, int], ...] | None = None
+    # (base_um, step_um) for µm ≈ base + (click - 1) × step; None when unknown.
+    grind_micron: tuple[float, float] | None = None
 
 
 class Machine(Protocol):

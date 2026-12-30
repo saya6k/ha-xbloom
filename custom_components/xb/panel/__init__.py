@@ -233,6 +233,11 @@ def _machine_payload(hass: HomeAssistant, entry_id: str, machine: Any) -> dict:
         # The machine's own display unit (g/oz/ml) — the scale sensor is
         # always grams, so the panel converts to match the machine screen.
         "weight_unit": getattr(machine, "_weight_unit", "g"),
+        "grind_micron": (
+            list(micron)
+            if (micron := getattr(getattr(machine, "limits", None), "grind_micron", None))
+            else None
+        ),
         **_store_payload(hass, entry),
     }
     if Capability.RECIPES in caps:
