@@ -442,6 +442,7 @@ class XBloomCoordinator(
             "state": data.get("state", "unknown"),
             "brewer_temperature_c": data.get("temperature", 0.0),
             "scale_weight_g": data.get("weight", 0.0),
+            "water_poured_ml": data.get("water_poured"),
             "grinder_running": bool(data.get("grinder_running")),
             "brewer_running": bool(data.get("brewer_running")),
             "water_level_ok": bool(data.get("water_level_ok")),

@@ -108,6 +108,9 @@
       "flow_rate": {
         "default": "mdi:waves-arrow-right"
       },
+      "water_poured": {
+        "default": "mdi:water"
+      },
       "serial_number": {
         "default": "mdi:identifier"
       },

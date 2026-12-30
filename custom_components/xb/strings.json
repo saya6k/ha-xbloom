@@ -288,6 +288,9 @@
       "flow_rate": {
         "name": "Flow Rate"
       },
+      "water_poured": {
+        "name": "Water Poured"
+      },
       "serial_number": {
         "name": "Serial Number"
       },
