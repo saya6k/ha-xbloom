@@ -95,6 +95,7 @@ def test_machine_payload_maps_entities_and_full_recipes():
     assert payload["mac"] == "AA:BB"
     # Serial "J15A02…" → the app's white-machine code; nothing picked yet.
     assert payload["detected_color"] == "moonlight_white"
+    assert payload["grind_micron"] == [180.0, 11.013]
     # Signed, so the photo view can require auth while an <img> loads it.
     assert payload["photo_url"] == "/api/xbloom/machine_photo/entry1?v=02-None&authSig=x"
     sign.assert_called_once_with(
@@ -130,6 +131,7 @@ def test_machine_payload_for_a_model_without_recipes():
     assert payload["capabilities"] == sorted(machine.capabilities)
     assert payload["recipes"] == [] and payload["easy_slots"] == {}
     assert payload["photo_url"] is None and payload["arm_buttons"] is False
+    assert payload["grind_micron"] is None
     assert payload["mac"] == "SN1"
     # No device name of its own: the header falls back to the entry title.
     assert payload["name"] == "Original"
@@ -292,3 +294,48 @@ def test_water_poured_is_live_and_brew_chart_is_self_contained():
 
     assert "cdn.jsdelivr.net" not in JS
     assert "chart.js" not in JS.lower()
+
+
+def test_panel_brewing_helpers_contract():
+    """Verify helper i18n keys exist in both locales and that the filter
+    rinse preset only stages settings — never starts a pour."""
+    en_block = re.search(r"const STRINGS = \{\s*en: \{(.*?)\n  \},", JS, re.S)
+    ko_block = re.search(r"\n  ko: \{(.*?)\n  \},", JS, re.S)
+    assert en_block and ko_block, "STRINGS en/ko blocks not found"
+    for key in (
+        "step_time",
+        "step_clock",
+        "pour_est",
+        "vib_est",
+        "micron_approx",
+        "rinse_filter",
+        "rinse_applied",
+    ):
+        assert re.search(rf"\b{key}:", en_block.group(1)), f"en missing {key}"
+        assert re.search(rf"\b{key}:", ko_block.group(1)), f"ko missing {key}"
+
+    rinse_fn = re.search(r"async _applyRinsePreset\(\) \{(.*?)\n  \}\n", JS, re.S)
+    assert rinse_fn, "_applyRinsePreset not found"
+    assert "button.pour" not in rinse_fn.group(1)
+    assert "_press(" not in rinse_fn.group(1)
+    assert '"button"' not in rinse_fn.group(1)
+    assert "_xb(" not in rinse_fn.group(1)
+    assert '"spiral"' in rinse_fn.group(1)
+
+
+def test_machine_payload_grind_micron_missing_or_none():
+    entry = SimpleNamespace(title="Studio", data={}, options={})
+    hass = MagicMock()
+    hass.config.country = "US"
+    hass.config_entries.async_get_entry.return_value = entry
+    for limits in (SimpleNamespace(grind_micron=None), SimpleNamespace()):
+        machine = SimpleNamespace(
+            capabilities=frozenset(),
+            machine_label="SN1",
+            limits=limits,
+        )
+        with patch.object(panel.er, "async_get"), patch.object(
+            panel.er, "async_entries_for_config_entry", return_value=[]
+        ):
+            payload = panel._machine_payload(hass, "e1", machine)
+        assert payload["grind_micron"] is None

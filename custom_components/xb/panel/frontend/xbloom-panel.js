@@ -127,6 +127,9 @@ const STRINGS = {
     machine_options: "Machine options",
     machine_options_hint: "Connection timing, display units, cloud account and YAML recipes for this machine.",
     open: "Open", submit: "Submit", options_saved: "Options saved",
+    step_time: "Step time", step_clock: "Starts {t}", pour_est: "pour ~{pour}s", vib_est: "vib {vib}s",
+    micron_approx: "≈ {um} µm", rinse_filter: "Rinse filter",
+    rinse_applied: "Filter rinse preset set ({vol} · {temp} · Spiral)",
   },
   ko: {
     tab_home: "브루", tab_recipes: "레시피", tab_manual: "수동", tab_settings: "설정",
@@ -240,6 +243,9 @@ const STRINGS = {
     machine_options: "기기 옵션",
     machine_options_hint: "이 기기의 연결 주기, 표시 단위, 클라우드 계정, YAML 레시피를 설정합니다.",
     open: "열기", submit: "확인", options_saved: "옵션을 저장했습니다",
+    step_time: "구간 시간", step_clock: "{t} 시작", pour_est: "추출 ~{pour}초", vib_est: "교반 {vib}초",
+    micron_approx: "≈ {um} µm", rinse_filter: "필터 린싱",
+    rinse_applied: "필터 린싱 프리셋 적용 ({vol} · {temp} · 나선)",
   },
 };
 
@@ -277,6 +283,30 @@ const num = (v, digits = 0) => {
 };
 
 const isTea = (r) => String(r?.cup_type || "").toLowerCase() === "tea";
+
+const AGITATION_S = 8;
+const grindMicron = (click, spec) => {
+  if (!Array.isArray(spec) || spec.length < 2) return null;
+  const c = Number(click);
+  if (!Number.isFinite(c) || c < 1) return null;
+  return Math.round(spec[0] + (c - 1) * spec[1]);
+};
+const fmtClock = (s) => {
+  const sec = Math.max(0, Math.round(s));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+};
+const pourTiming = (pours, i) => {
+  // 0:00 is first water-on-coffee, so pour 0's pre-wet agitation is excluded.
+  const p = pours[i] || {};
+  const flow = Math.max(0.5, Number(p.flow_rate) || 3);
+  const pourS = Math.round(Math.max(0, Number(p.volume_ml) || 0) / flow);
+  const vibAfter = ["after", "both"].includes(p.vibration) ? AGITATION_S : 0;
+  const next = pours[i + 1];
+  const nextVibBefore = next && ["before", "both"].includes(next.vibration) ? AGITATION_S : 0;
+  const pauseS = Math.max(0, Math.round(Number(p.pause_seconds) || 0));
+  const overheadS = pourS + vibAfter + nextVibBefore;
+  return { pourS, vibS: vibAfter + nextVibBefore, pauseS, overheadS, stepS: overheadS + pauseS };
+};
 
 const pourSum = (r) => (r.pours || []).reduce((a, p) => a + Number(p.volume_ml || 0), 0);
 
@@ -1187,6 +1217,8 @@ class XBloomPanel extends HTMLElement {
       case "cancel-confirm":
         this._confirm = null;
         return this._render();
+      case "rinse-preset":
+        return this._applyRinsePreset();
       default:
         return undefined;
     }
@@ -1207,7 +1239,7 @@ class XBloomPanel extends HTMLElement {
     }
     if (d.sidebarToggle !== undefined) return this._setShowInSidebar(el.checked);
     if (d.flowField) return this._onInput(ev, true);
-    if (d.field || d.pour) this._onInput(ev, true);
+    if (d.field || d.pour || d.stepTime !== undefined) this._onInput(ev, true);
     return undefined;
   }
 
@@ -1235,19 +1267,48 @@ class XBloomPanel extends HTMLElement {
     if (d.rangeLabel) {
       const out = this.shadowRoot.querySelector(`[data-range-out="${d.rangeLabel}"]`);
       if (out) out.textContent = d.rangeFmt === "temp" ? endLabel(el.value, el.min, el.max, d.unit) : el.value;
+      if (d.rangeLabel === "number.grind_size") {
+        const umOut = this.shadowRoot.querySelector('[data-range-micron="number.grind_size"]');
+        const um = grindMicron(el.value, this._machine?.grind_micron);
+        if (umOut) umOut.textContent = um ? ` (${this._t("micron_approx", { um })})` : "";
+      }
     }
     if (!this._editor) return;
     const r = this._editor.recipe;
     const parse = (v, kind) => (kind === "text" ? v : kind === "temp" ? sliderToTemp(Number(v)) : v === "" ? null : Number(v));
+    if (d.stepTime !== undefined) {
+      const idx = Number(d.stepTime);
+      const stepVal = el.value === "" ? null : Number(el.value);
+      if (stepVal != null && Number.isFinite(stepVal) && r.pours[idx]) {
+        const t = pourTiming(r.pours, idx);
+        const newPause = Math.min(600, Math.max(0, Math.round(stepVal) - t.overheadS));
+        r.pours[idx].pause_seconds = newPause;
+        const pauseInput = this.shadowRoot.querySelector(`input[data-pour="${idx}:pause_seconds"]`);
+        if (pauseInput) pauseInput.value = String(newPause);
+        this._updatePourTimings(committed ? null : idx);
+      } else if (committed) {
+        this._updatePourTimings();
+      }
+      if (committed) this._updateEditorSummary();
+      return;
+    }
     if (d.field) {
       r[d.field] = parse(el.value, d.kind);
       if (d.field === "cup_type") return this._render();
+      if (d.field === "grind_size") {
+        const umEl = this.shadowRoot.querySelector("[data-grind-micron]");
+        const um = grindMicron(r.grind_size, this._machine?.grind_micron);
+        if (umEl) umEl.textContent = um ? this._t("micron_approx", { um }) : "";
+      }
     } else if (d.pour) {
       const [i, f] = d.pour.split(":");
       r.pours[Number(i)][f] = parse(el.value, d.kind);
       if (d.kind === "temp") {
         const out = this.shadowRoot.querySelector(`[data-temp-out="${i}"]`);
         if (out) out.textContent = tempLabel(r.pours[Number(i)][f]);
+      }
+      if (["volume_ml", "flow_rate", "pause_seconds", "vibration"].includes(f)) {
+        this._updatePourTimings();
       }
     }
     if (committed || d.kind !== "text") this._updateEditorSummary();
@@ -1954,9 +2015,14 @@ class XBloomPanel extends HTMLElement {
   _renderEditor() {
     const { recipe: r } = this._editor;
     const tea = isTea(r);
-    const field = (key, label, attrs, unit = "") => `
+    const um = grindMicron(r.grind_size, this._machine?.grind_micron);
+    const grindHint = this._machine?.grind_micron
+      ? `<small class="field-hint" data-grind-micron>${um ? esc(this._t("micron_approx", { um })) : ""}</small>`
+      : "";
+    const field = (key, label, attrs, unit = "", hint = "") => `
       <label class="field"><span>${this._t(label)}</span>
         <span class="input-unit"><input type="number" data-field="${key}" value="${esc(r[key] ?? "")}" ${attrs}>${unit ? `<em>${unit}</em>` : ""}</span>
+        ${hint}
       </label>`;
     return `
       <button class="link" data-action="cancel-edit">‹ ${this._t("back")}</button>
@@ -1972,7 +2038,7 @@ class XBloomPanel extends HTMLElement {
         <div class="field-grid">
           ${tea ? "" : field("dose_g", "dose", 'min="1" max="100" step="0.1"', "g")}
           ${tea ? "" : field("ratio", "ratio", 'min="1" max="50" step="0.1"', "1:x")}
-          ${tea ? "" : field("grind_size", "grind", 'min="0" max="80" step="1"')}
+          ${tea ? "" : field("grind_size", "grind", 'min="0" max="80" step="1"', "", grindHint)}
           ${tea ? "" : field("rpm", "rpm", 'min="60" max="120" step="10"')}
           ${field("bypass_volume", "bypass_volume", 'min="0" max="200" step="1"', "ml")}
           ${field("bypass_temperature", "bypass_temperature", 'min="0" max="100" step="1"', "°C")}
@@ -1988,13 +2054,45 @@ class XBloomPanel extends HTMLElement {
       </div>`;
   }
 
+  _pourHintText(t) {
+    const base = this._t("pour_est", { pour: t.pourS });
+    return t.vibS > 0 ? `${base} · ${this._t("vib_est", { vib: t.vibS })}` : base;
+  }
+
+  _updatePourTimings(skipStepIdx = null) {
+    if (!this._editor || isTea(this._editor.recipe)) return;
+    const pours = this._editor.recipe.pours;
+    let startS = 0;
+    for (let i = 0; i < pours.length; i++) {
+      const t = pourTiming(pours, i);
+      const clock = this.shadowRoot.querySelector(`[data-pour-clock="${i}"]`);
+      if (clock) clock.textContent = this._t("step_clock", { t: fmtClock(startS) });
+      const hint = this.shadowRoot.querySelector(`[data-pour-hint="${i}"]`);
+      if (hint) hint.textContent = this._pourHintText(t);
+      if (i !== skipStepIdx) {
+        const stepInput = this.shadowRoot.querySelector(`input[data-step-time="${i}"]`);
+        if (stepInput) stepInput.value = String(t.stepS);
+      }
+      startS += t.stepS;
+    }
+  }
+
   _renderPourEditor(p, i, count) {
     const pattern = PATTERNS[p.pattern] ?? p.pattern;
     const t = Number(p.temperature_c);
+    const tea = isTea(this._editor.recipe);
+    const pours = this._editor.recipe.pours;
+    let startS = 0;
+    let timing = null;
+    if (!tea) {
+      for (let j = 0; j < i; j++) startS += pourTiming(pours, j).stepS;
+      timing = pourTiming(pours, i);
+    }
     return `
       <section class="card pour-edit">
         <div class="pour-head">
           <div class="step">${i + 1}</div>
+          ${tea ? "" : `<span class="pour-clock" data-pour-clock="${i}">${esc(this._t("step_clock", { t: fmtClock(startS) }))}</span>`}
           <div class="spacer"></div>
           <button class="icon" title="${this._t("move_up")}" data-action="move-pour" data-arg="${i}:-1" ${i === 0 ? "disabled" : ""}>↑</button>
           <button class="icon" title="${this._t("move_down")}" data-action="move-pour" data-arg="${i}:1" ${i === count - 1 ? "disabled" : ""}>↓</button>
@@ -2007,7 +2105,10 @@ class XBloomPanel extends HTMLElement {
             <span class="input-unit"><input type="number" data-pour="${i}:flow_rate" value="${esc(p.flow_rate ?? 3)}" min="0.5" max="5" step="0.1"><em>ml/s</em></span></label>
           <label class="field"><span>${this._t("pause_s")}</span>
             <span class="input-unit"><input type="number" data-pour="${i}:pause_seconds" value="${esc(p.pause_seconds ?? 0)}" min="0" max="600" step="1"><em>s</em></span></label>
+          ${tea ? "" : `<label class="field"><span>${this._t("step_time")}</span>
+            <span class="input-unit"><input type="number" data-step-time="${i}" value="${timing.stepS}" min="0" max="900" step="1"><em>s</em></span></label>`}
         </div>
+        ${tea ? "" : `<div class="pour-hint" data-pour-hint="${i}">${esc(this._pourHintText(timing))}</div>`}
         <label class="field wide"><span>${this._t("temperature")} <b data-temp-out="${i}">${tempLabel(t)}</b></span>
           <input type="range" data-pour="${i}:temperature_c" data-kind="temp" min="39" max="96" step="1" value="${tempToSlider(t)}">
         </label>
@@ -2053,8 +2154,14 @@ class XBloomPanel extends HTMLElement {
       : isTemp
         ? endLabel(v, a.min, a.max, a.unit_of_measurement)
         : num(v);
+    const grindUm = key === "number.grind_size" && this._machine?.grind_micron
+      ? grindMicron(v, this._machine.grind_micron)
+      : null;
+    const grindSpan = key === "number.grind_size" && this._machine?.grind_micron
+      ? `<span class="dim small" data-range-micron="number.grind_size">${grindUm ? ` (${esc(this._t("micron_approx", { um: grindUm }))})` : ""}</span>`
+      : "";
     return `
-      <label class="field wide"><span>${this._t(label)} <b><span data-range-out="${key}">${shown}</span> ${esc(unit)}</b></span>
+      <label class="field wide"><span>${this._t(label)} <b><span data-range-out="${key}">${shown}</span> ${esc(unit)}${grindSpan}</b></span>
         <input type="range" data-number="${key}" data-range-label="${key}" ${isTemp ? `data-range-fmt="temp" data-unit="${esc(a.unit_of_measurement || "")}"` : ""} min="${a.min}" max="${a.max}"
           step="${isTemp && a.unit_of_measurement === "°F" ? "any" : a.step}"
           value="${Number.isFinite(v) ? v : a.min}" ${s.state === "unavailable" ? "disabled" : ""}>
@@ -2070,9 +2177,63 @@ class XBloomPanel extends HTMLElement {
         .join("")}</div>`;
   }
 
+  // Configure the manual pour card for a spiral filter rinse (50 mL @ 93 °C)
+  // without starting the pour — the user still presses Pour to begin.
+  async _applyRinsePreset() {
+    const snap = (val, st, isFahrenheit = false) => {
+      const a = st?.attributes || {};
+      let x = val;
+      const step = Number(a.step);
+      if (!isFahrenheit && Number.isFinite(step) && step > 0) x = Math.round(x / step) * step;
+      x = Number(x.toFixed(2));
+      const min = Number(a.min);
+      const max = Number(a.max);
+      if (Number.isFinite(min)) x = Math.max(min, x);
+      if (Number.isFinite(max)) x = Math.min(max, x);
+      return x;
+    };
+    const volSt = this._st("number.volume");
+    const tempSt = this._st("number.temperature");
+    const patSt = this._st("select.pour_pattern");
+    if (!patSt || !(patSt.attributes.options || PATTERNS).includes("spiral")) return;
+
+    const volUnit = volSt?.attributes.unit_of_measurement || "mL";
+    const tempUnit = tempSt?.attributes.unit_of_measurement || "°C";
+    const volVal = snap(50 / (ML_PER[volUnit] ?? 1), volSt);
+    const tempIsF = tempUnit === "°F";
+    const tempVal = snap(tempIsF ? (93 * 9) / 5 + 32 : 93, tempSt, tempIsF);
+
+    let callsRan = 0;
+    let allOk = true;
+    // Sequential writes avoid racing on the GATT characteristic if armed.
+    if (volSt) {
+      callsRan++;
+      allOk = (await this._call("number", "set_value", { entity_id: volSt.entity_id, value: volVal })) && allOk;
+    }
+    if (tempSt) {
+      callsRan++;
+      allOk = (await this._call("number", "set_value", { entity_id: tempSt.entity_id, value: tempVal })) && allOk;
+    }
+    callsRan++;
+    allOk = (await this._call("select", "select_option", { entity_id: patSt.entity_id, option: "spiral" })) && allOk;
+
+    if (callsRan > 0 && allOk) {
+      const volDigits = volUnit === "mL" || volUnit === "ml" ? 0 : volUnit === "fl. oz." ? 1 : 2;
+      this._toast(this._t("rinse_applied", {
+        vol: `${num(volVal, volDigits)} ${volUnit}`,
+        temp: `${num(tempVal)} ${tempUnit}`,
+      }));
+    }
+  }
+
   _renderManual() {
     const state = this._state;
     const busy = BUSY_STATES.has(state) || ARMED_STATES.has(state);
+    const patSt = this._st("select.pour_pattern");
+    const canRinse = !!patSt && (patSt.attributes.options || PATTERNS).includes("spiral");
+    const rinseDisabled = busy || state === "standalone_pour"
+      || ["number.volume", "number.temperature", "select.pour_pattern"]
+        .some((k) => this._st(k)?.state === "unavailable");
     const live = (key, label) => this._eid(key)
       ? `<div><span class="label">${this._t(label)}</span><span data-live="${key}">–</span></div>`
       : "";
@@ -2094,7 +2255,10 @@ class XBloomPanel extends HTMLElement {
 
       ${this._has("pour") ? `
       <section class="card">
-        <h2 class="with-icon">${ICONS.pour}${this._t("brewer")}</h2>
+        <div class="card-head">
+          <h2 class="with-icon">${ICONS.pour}${this._t("brewer")}</h2>
+          ${canRinse ? `<button class="btn small" data-action="rinse-preset" ${rinseDisabled ? "disabled" : ""}>${this._t("rinse_filter")}</button>` : ""}
+        </div>
         ${this._pourActive && this._eid("sensor.weight") ? this._pourRing() : ""}
         ${this._numberControl("number.volume", "volume")}
         ${this._numberControl("number.temperature", "temperature")}
@@ -2826,6 +2990,9 @@ const STYLE = `
   .input-unit em { font-style: normal; color: var(--xb-muted); font-size: 12px; }
   .summary { font-size: 14px; }
   .pour-head { display: flex; align-items: center; gap: 6px; }
+  .field-hint { font-size: 11px; color: var(--xb-muted); font-variant-numeric: tabular-nums; }
+  .pour-clock { font-size: 12px; color: var(--xb-muted); font-variant-numeric: tabular-nums; margin-left: 4px; }
+  .pour-hint { font-size: 12px; color: var(--xb-muted); font-variant-numeric: tabular-nums; margin-top: -6px; }
 
   /* ---- settings */
   .slot { display: flex; gap: 14px; align-items: flex-start; padding: 6px 0; }

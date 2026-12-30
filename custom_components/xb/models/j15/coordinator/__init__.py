@@ -121,6 +121,7 @@ class XBloomCoordinator(
             ("Steep-and-release", 25, 59), ("Cupping", 26, 61),
             ("French Press", 47, 80), ("Cold Brew", 58, 80), ("Cold Drip", 59, 80),
         ),
+        grind_micron=(180.0, 11.013),
     )
     unreachable_hint = (
         "Tell the user the xBloom could not be reached over Bluetooth. Ask "

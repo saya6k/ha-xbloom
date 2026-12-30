@@ -6,6 +6,7 @@ enforces the mirror.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -59,3 +60,13 @@ def test_registered_tools_match_catalog():
 
     names = {tool.name for tool in build_tools(FakeStudio(), SimpleNamespace())}
     assert names == set(REGISTERED_TOOLS)
+
+
+def test_prompt_includes_grind_micron_when_configured():
+    assert "180" in STUDIO_PROMPT
+    assert "11.013" in STUDIO_PROMPT
+    assert "burr gap" in STUDIO_PROMPT
+
+    no_micron_limits = replace(FakeStudio.limits, grind_micron=None)
+    prompt = build_prompt(FakeStudio(limits=no_micron_limits))
+    assert "burr gap" not in prompt

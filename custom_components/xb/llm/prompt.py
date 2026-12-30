@@ -197,21 +197,32 @@ _CONNECTION = (
 
 def _grind_guide(limits: Any, brews_tea: bool) -> str:
     guide = getattr(limits, "grind_guide", None)
-    if not guide:
+    micron = getattr(limits, "grind_micron", None)
+    if not guide and not micron:
         return ""
     low, high = limits.grind_size
-    ranges = ", ".join(f"{method} {a}–{b}" for method, a, b in guide)
-    text = (
+    parts = [
         f"GRIND SIZE REFERENCE — recipe.grind_size uses this machine's scale "
-        f"({low}=finest, {high}=coarsest). Recommended ranges per brew method: "
-        f"{ranges}. When the user asks what grind to use or wants advice on "
-        "tuning a recipe, pick a value inside the matching range (start "
-        "mid-range and adjust finer for slower extraction or coarser for "
-        "faster)."
-    )
+        f"({low}=finest, {high}=coarsest)."
+    ]
+    if guide:
+        ranges = ", ".join(f"{method} {a}–{b}" for method, a, b in guide)
+        parts.append(
+            f"Recommended ranges per brew method: {ranges}. When the user asks "
+            "what grind to use or wants advice on tuning a recipe, pick a value "
+            "inside the matching range (start mid-range and adjust finer for "
+            "slower extraction or coarser for faster)."
+        )
     if brews_tea:
-        text += " Tea recipes do not grind, so grind_size is ignored."
-    return text
+        parts.append("Tea recipes do not grind, so grind_size is ignored.")
+    if micron:
+        base, step = micron
+        parts.append(
+            f"Approximate theoretical burr gap: µm ≈ {base:g} + (click - 1) × {step:g} "
+            "(use as a rough guide when converting micron targets or other grinders' "
+            "settings to clicks; actual particle size varies by bean and calibration)."
+        )
+    return " ".join(parts)
 
 
 _CLOUD = (
