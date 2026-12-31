@@ -17,6 +17,7 @@
 !/.gitignore
 !/LICENSE
 !/README.md
+!/README.ko.md
 !/hacs.json
 !/pyproject.toml
 !/requirements_test.txt
