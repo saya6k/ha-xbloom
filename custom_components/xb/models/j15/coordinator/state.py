@@ -661,9 +661,7 @@ class StateMixin:
             # until pour_complete/recipe_complete above.
             self._active_operation = None
         if pour_index_changed and self.hass and self.hass.loop:
-            self.hass.loop.call_soon_threadsafe(
-                lambda: self.hass.async_create_task(self.async_refresh())
-            )
+            self.hass.loop.call_soon_threadsafe(self.async_update_listeners)
 
         def _do_dispatch() -> None:
             # Snapshot the list in case a listener un-registers during iteration

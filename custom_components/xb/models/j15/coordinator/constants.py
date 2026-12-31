@@ -25,6 +25,11 @@ _MACHINE_INFO_RETRY_DELAYS_S = (3.0, 5.0, 10.0, 20.0, 30.0)
 # phone app.
 _BLE_SILENCE_TIMEOUT_S = 15.0
 
+# Coalescing interval for high-rate BLE telemetry refreshes (weight / water
+# volume / gear position). Caps HA refresh tasks at ~4 Hz while state
+# transitions and events still refresh immediately.
+_TELEMETRY_REFRESH_INTERVAL_S = 0.25
+
 # How long pod_detected waits for the cloud pod lookup before firing with
 # just the xid. The machine already has the pod's recipe loaded by then
 # (0x1F ~0.5s after 40501), so the lookup only adds detail — never block

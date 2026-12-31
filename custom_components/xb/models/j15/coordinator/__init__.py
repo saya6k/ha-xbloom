@@ -148,6 +148,7 @@ class XBloomCoordinator(
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(seconds=update_interval),
+            always_update=False,
         )
         self.mac_address = mac_address
         self.serial_suffix = serial_suffix
