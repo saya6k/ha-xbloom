@@ -30,7 +30,7 @@ const STRINGS = {
     grind_armed_hint: "The grind page is open on the machine. Add your beans, then start.",
     busy_hint: "Finish or cancel the current operation first.",
     water_low: "Water tank is low", problem: "The machine reports a problem",
-    weight: "Weight", water_poured: "Water poured", coffee_yield: "Cup yield", brew_curve: "Brew curve", brewer_temp: "Water temp", flow: "Flow",
+    weight: "Weight", water_poured: "Water poured", coffee_yield: "Cup yield", brew_curve: "Brew curve", pour_stage: "P{n}", brewer_temp: "Water temp", flow: "Flow",
     target: "Target",
     search: "Search recipes", all: "All", coffee: "Coffee", tea: "Tea",
     new_recipe: "New recipe", empty_recipes: "No recipes match.",
@@ -146,7 +146,7 @@ const STRINGS = {
     grind_armed_hint: "머신에 분쇄 화면이 열렸습니다. 원두를 넣은 뒤 시작하세요.",
     busy_hint: "진행 중인 작업을 끝내거나 취소한 뒤 사용하세요.",
     water_low: "물통의 물이 부족합니다", problem: "머신이 문제를 보고했습니다",
-    weight: "무게", water_poured: "물 투입량", coffee_yield: "컵 추출액", brew_curve: "추출 그래프", brewer_temp: "물 온도", flow: "유속",
+    weight: "무게", water_poured: "물 투입량", coffee_yield: "컵 추출액", brew_curve: "추출 그래프", pour_stage: "{n}차", brewer_temp: "물 온도", flow: "유속",
     target: "목표",
     search: "레시피 검색", all: "전체", coffee: "커피", tea: "차",
     new_recipe: "새 레시피", empty_recipes: "일치하는 레시피가 없습니다.",
@@ -482,7 +482,11 @@ class XBloomPanel extends HTMLElement {
     // integration page opens this panel instead of the flow dialog.
     // { id, step, values, busy } while open.
     this._flow = null;
-    this._brewChart = { entryId: null, startedAt: 0, lastAt: 0, pausedAt: 0, pausedMs: 0, points: [], active: false };
+    this._brewChart = {
+      entryId: null, startedAt: 0, lastAt: 0, pausedAt: 0, pausedMs: 0,
+      points: [], markers: [], lastEventSig: "", flowing: false,
+      lastRiseT: -1, lastRiseWater: 0, active: false,
+    };
   }
 
   set hass(hass) {
@@ -1568,24 +1572,32 @@ class XBloomPanel extends HTMLElement {
           <ol class="stages">${STAGES
             .map((s, i) => `<li class="${stage === i ? "active" : stage > i ? "done" : ""}">${ICONS[s]}<span>${this._t(`stage_${s}`)}</span></li>`)
             .join("")}</ol>
-          ${stage !== undefined && this._eid("sensor.water_poured") ? `<div class="brew-chart" data-brew-chart data-target="${target}" hidden>
+          ${stage !== undefined && this._eid("sensor.water_poured") ? `<div class="brew-chart" data-brew-chart data-target="${target}" data-pours="${recipe?.pours?.length || 0}" data-bypass="${Number(recipe?.bypass_volume || 0) > 0 ? 1 : 0}" hidden>
             <div class="brew-chart-head">
               <span class="label">${this._t("brew_curve")}</span>
               <span class="brew-legend">
                 <span class="leg-water"><i></i>${this._t("water_poured")}</span>
                 <span class="leg-yield"><i></i>${this._t("coffee_yield")}</span>
+                <span class="leg-flow"><i></i>${this._t("flow")}</span>
+                ${target > 0 ? `<span class="leg-target"><i></i>${this._t("target")}</span>` : ""}
               </span>
               <span class="brew-time" data-chart-time>0:00</span>
             </div>
             <div class="brew-chart-plot">
               <span class="chart-ymax" data-chart-ymax></span>
+              <span class="chart-fmax" data-chart-fmax></span>
+              <span class="chart-target-lbl" data-chart-target-lbl hidden></span>
               <svg viewBox="0 0 320 108" preserveAspectRatio="none" aria-hidden="true">
                 <line class="grid" x1="0" y1="14" x2="320" y2="14"/>
                 <line class="grid" x1="0" y1="54" x2="320" y2="54"/>
                 <line class="grid" x1="0" y1="94" x2="320" y2="94"/>
+                <g data-chart-markers></g>
+                <line class="line-target" data-chart-target x1="0" x2="320" y1="0" y2="0" hidden/>
+                <polyline class="line-flow" data-chart-flow points=""/>
                 <polyline class="line-water" data-chart-water points=""/>
                 <polyline class="line-yield" data-chart-yield points=""/>
               </svg>
+              <div class="chart-marker-labels" data-chart-marker-labels></div>
             </div>
           </div>` : ""}
           ${this._eid("sensor.water_poured") || this._eid("sensor.brewer_temperature") || this._eid("sensor.flow_rate") ? `<div class="stats">
@@ -2541,6 +2553,11 @@ class XBloomPanel extends HTMLElement {
       chart.pausedAt = 0;
       chart.pausedMs = 0;
       chart.points = [];
+      chart.markers = [];
+      chart.lastEventSig = "";
+      chart.flowing = false;
+      chart.lastRiseT = -1;
+      chart.lastRiseWater = 0;
       chart.active = false;
     };
     if (this._entryId !== chart.entryId) {
@@ -2554,17 +2571,34 @@ class XBloomPanel extends HTMLElement {
     const state = this._state;
     const now = performance.now();
     if (CHART_RECORD_STATES.has(state) && this._eid("sensor.water_poured")) {
+      const ev = this._st("event.notification_event");
       if (!chart.active) {
         reset();
         chart.active = true;
         chart.startedAt = now;
+        chart.lastEventSig = ev?.state || "";
       } else if (chart.pausedAt) {
         chart.pausedMs += Math.max(0, now - chart.pausedAt);
         chart.pausedAt = 0;
       }
+      let elapsed = Math.max(0, (now - chart.startedAt - chart.pausedMs) / 1000);
+      const water = this._waterPouredMl();
+      // Priority A: hardware bloom event carries an exact 0-based pour_index.
+      if (ev?.state && ev.state !== chart.lastEventSig) {
+        chart.lastEventSig = ev.state;
+        const idx = ev.attributes?.pour_index;
+        if (ev.attributes?.event_type === "bloom" && Number.isInteger(idx) && idx >= 0) {
+          const pour = idx + 1;
+          if (!chart.markers.some((m) => m.pour === pour)) {
+            chart.markers.push({ pour, t: elapsed });
+          }
+          chart.flowing = true;
+          chart.lastRiseT = elapsed;
+          if (water != null) chart.lastRiseWater = water;
+        }
+      }
       if (chart.points.length >= 600) return;
       if (chart.lastAt !== 0 && now - chart.lastAt < 900) return;
-      const water = this._waterPouredMl();
       const weight = this._scaleWeightGrams();
       if (water == null && weight == null) return;
       const prevWater = chart.points.reduceRight((acc, p) => (acc != null ? acc : p.water), null);
@@ -2573,11 +2607,59 @@ class XBloomPanel extends HTMLElement {
         chart.pausedAt = 0;
         chart.pausedMs = 0;
         chart.points = [];
+        chart.markers = [];
+        chart.flowing = false;
+        chart.lastRiseT = -1;
+        chart.lastRiseWater = 0;
+        elapsed = 0;
+      }
+      let flow = null;
+      if (water != null) {
+        let ref = null;
+        for (let i = chart.points.length - 1; i >= 0; i -= 1) {
+          const p = chart.points[i];
+          if (p.water != null && elapsed - p.t >= 2.5) {
+            ref = p;
+            break;
+          }
+        }
+        if (!ref) {
+          ref = chart.points.find((p) => p.water != null && elapsed - p.t >= 0.8) || null;
+        }
+        if (ref) {
+          const raw = (water - ref.water) / (elapsed - ref.t);
+          const clamped = raw < 0.15 ? 0 : Math.min(8, raw);
+          flow = Math.round(clamped * 10) / 10;
+        }
+        // Priority B: pause-to-resume fallback when bloom events are absent.
+        const f = flow ?? 0;
+        if (!chart.flowing && chart.markers.length === 0 && (water >= 0.5 || f >= 0.4)) {
+          chart.markers.push({ pour: 1, t: elapsed });
+          chart.flowing = true;
+          chart.lastRiseT = elapsed;
+          chart.lastRiseWater = water;
+        } else if (chart.flowing) {
+          if (water >= chart.lastRiseWater + 0.4 || f >= 0.4) {
+            chart.lastRiseT = elapsed;
+            chart.lastRiseWater = Math.max(chart.lastRiseWater, water);
+          } else if (chart.lastRiseT >= 0 && elapsed - chart.lastRiseT >= 4.0) {
+            chart.flowing = false;
+          }
+        } else if (chart.markers.length > 0 && (water >= chart.lastRiseWater + 1.0 || f >= 0.6)) {
+          const lastM = chart.markers[chart.markers.length - 1];
+          if (!lastM || elapsed - lastM.t >= 4.0) {
+            chart.markers.push({ pour: lastM ? lastM.pour + 1 : 1, t: elapsed });
+          }
+          chart.flowing = true;
+          chart.lastRiseT = elapsed;
+          chart.lastRiseWater = water;
+        }
       }
       chart.points.push({
-        t: Math.max(0, (now - chart.startedAt - chart.pausedMs) / 1000),
+        t: elapsed,
         water: water != null ? Math.max(0, water) : null,
         weight: weight != null ? Math.max(0, weight) : null,
+        flow,
       });
       chart.lastAt = now;
     } else if (CHART_PAUSE_STATES.has(state)) {
@@ -2604,21 +2686,78 @@ class XBloomPanel extends HTMLElement {
     }
     box.hidden = false;
     const target = Number(box.dataset.target) || 0;
+    const recipePours = Number(box.dataset.pours) || 0;
+    const hasBypass = box.dataset.bypass === "1";
     const maxVal = Math.max(
       target,
       ...pts.map((p) => Math.max(p.water ?? 0, p.weight ?? 0)),
       50,
     );
     const yMax = Math.ceil(maxVal / 50) * 50;
+    const maxFlow = Math.max(...pts.map((p) => p.flow ?? 0), 0);
+    const fMax = Math.max(5, Math.ceil(maxFlow));
     const lastT = pts[pts.length - 1].t;
     const xMax = Math.max(lastT, 30);
-    const toPt = (p, v) => `${((p.t / xMax) * 320).toFixed(1)},${(94 - (Math.min(v, yMax) / yMax) * 80).toFixed(1)}`;
+    const yOf = (v, lim) => 94 - (Math.min(v, lim) / lim) * 80;
+    const toPt = (p, v, lim = yMax) => `${((p.t / xMax) * 320).toFixed(1)},${yOf(v, lim).toFixed(1)}`;
+    const flowPts = pts.filter((p) => p.flow != null).map((p) => toPt(p, p.flow, fMax)).join(" ");
     const waterPts = pts.filter((p) => p.water != null).map((p) => toPt(p, p.water)).join(" ");
     const yieldPts = pts.filter((p) => p.weight != null).map((p) => toPt(p, p.weight)).join(" ");
+    box.querySelector("[data-chart-flow]")?.setAttribute("points", flowPts);
     box.querySelector("[data-chart-water]")?.setAttribute("points", waterPts);
     box.querySelector("[data-chart-yield]")?.setAttribute("points", yieldPts);
     const yLabel = box.querySelector("[data-chart-ymax]");
     if (yLabel) yLabel.textContent = `${yMax} mL`;
+    const fLabel = box.querySelector("[data-chart-fmax]");
+    if (fLabel) fLabel.textContent = `${fMax} mL/s`;
+    const targetLine = box.querySelector("[data-chart-target]");
+    const targetLbl = box.querySelector("[data-chart-target-lbl]");
+    if (target > 0) {
+      const yT = yOf(target, yMax);
+      if (targetLine) {
+        targetLine.setAttribute("y1", yT.toFixed(1));
+        targetLine.setAttribute("y2", yT.toFixed(1));
+        targetLine.removeAttribute("hidden");
+      }
+      if (targetLbl) {
+        targetLbl.textContent = `${this._t("target")} ${Math.round(target)} mL`;
+        targetLbl.style.top = `${((yT / 108) * 100).toFixed(1)}%`;
+        targetLbl.classList.toggle("below", yT < 26);
+        targetLbl.removeAttribute("hidden");
+      }
+    } else {
+      targetLine?.setAttribute("hidden", "");
+      targetLbl?.setAttribute("hidden", "");
+    }
+    const markersG = box.querySelector("[data-chart-markers]");
+    const markerLabels = box.querySelector("[data-chart-marker-labels]");
+    if (markersG) markersG.textContent = "";
+    if (markerLabels) markerLabels.textContent = "";
+    const sorted = [...this._brewChart.markers].sort((a, b) => a.t - b.t);
+    let lastPct = -Infinity;
+    for (const m of sorted) {
+      const x = (m.t / xMax) * 320;
+      if (markersG) {
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        line.setAttribute("class", "marker-line");
+        line.setAttribute("x1", x.toFixed(1));
+        line.setAttribute("x2", x.toFixed(1));
+        line.setAttribute("y1", "14");
+        line.setAttribute("y2", "94");
+        markersG.appendChild(line);
+      }
+      const pct = (m.t / xMax) * 100;
+      if (markerLabels && pct - lastPct >= 8) {
+        const span = document.createElement("span");
+        span.className = "chart-marker-lbl";
+        span.style.left = `${Math.min(95, Math.max(3, pct)).toFixed(1)}%`;
+        span.textContent = hasBypass && recipePours > 0 && m.pour === recipePours + 1
+          ? this._t("bypass")
+          : this._t("pour_stage", { n: m.pour });
+        markerLabels.appendChild(span);
+        lastPct = pct;
+      }
+    }
     const timeEl = box.querySelector("[data-chart-time]");
     if (timeEl) {
       const secs = Math.max(0, Math.round(lastT));
@@ -2834,15 +2973,29 @@ const STYLE = `
   .brew-legend i { width: 8px; height: 2px; border-radius: 2px; display: inline-block; }
   .leg-water i { background: #6ea8fe; }
   .leg-yield i { background: #c5af77; }
+  .leg-flow i { background: #5ad2a0; }
+  .leg-target i { background: transparent; border-top: 2px dashed rgba(255,255,255,.55); height: 0; }
   .brew-time { color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .brew-chart-plot { position: relative; }
   .chart-ymax { position: absolute; top: 0; left: 2px; font-size: 10px; line-height: 1;
     color: rgba(255,255,255,.45); font-variant-numeric: tabular-nums; pointer-events: none; }
+  .chart-fmax { position: absolute; top: 0; right: 2px; font-size: 10px; line-height: 1;
+    color: rgba(90,210,160,.72); font-variant-numeric: tabular-nums; pointer-events: none; }
+  .chart-target-lbl { position: absolute; right: 2px; transform: translateY(-100%); margin-top: -2px;
+    font-size: 9.5px; line-height: 1; color: rgba(255,255,255,.58);
+    font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
+  .chart-target-lbl.below { transform: translateY(2px); margin-top: 0; }
   .brew-chart svg { width: 100%; height: 96px; display: block; overflow: visible; }
   .brew-chart .grid { stroke: rgba(255,255,255,.08); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .brew-chart .line-target { stroke: rgba(255,255,255,.38); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+  .brew-chart .marker-line { stroke: rgba(197,175,119,.42); stroke-width: 1; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
   .brew-chart polyline { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .line-flow { stroke: #5ad2a0; stroke-width: 1.5; opacity: .78; }
   .line-water { stroke: #6ea8fe; }
   .line-yield { stroke: #c5af77; }
+  .chart-marker-labels { position: relative; height: 14px; margin-top: -2px; pointer-events: none; }
+  .chart-marker-lbl { position: absolute; top: 0; transform: translateX(-50%); font-size: 9.5px; line-height: 14px;
+    color: rgba(197,175,119,.85); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .stats > div { display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .hero .label { color: rgba(255,255,255,.45); }
   .stat { font-size: 20px; font-variant-numeric: tabular-nums; }
