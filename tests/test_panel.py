@@ -274,7 +274,7 @@ def test_water_poured_is_live_and_brew_chart_is_self_contained():
     en_block = re.search(r"const STRINGS = \{\s*en: \{(.*?)\n  \},", JS, re.S)
     ko_block = re.search(r"\n  ko: \{(.*?)\n  \},", JS, re.S)
     assert en_block and ko_block, "STRINGS en/ko blocks not found"
-    for key in ("water_poured", "coffee_yield", "brew_curve"):
+    for key in ("water_poured", "coffee_yield", "brew_curve", "pour_stage"):
         assert re.search(rf"\b{key}:", en_block.group(1)), f"en missing {key}"
         assert re.search(rf"\b{key}:", ko_block.group(1)), f"ko missing {key}"
 
@@ -290,6 +290,17 @@ def test_water_poured_is_live_and_brew_chart_is_self_contained():
 
     svg_block = re.search(r'<svg viewBox="0 0 320 108"[^>]*>(.*?)</svg>', JS, re.S)
     assert svg_block and "<text" not in svg_block.group(1)
+    for attr in ("data-chart-target", "data-chart-flow", "data-chart-markers"):
+        assert attr in svg_block.group(1), f"svg missing {attr}"
+    for token in (
+        "data-chart-fmax",
+        "data-chart-target-lbl",
+        "data-chart-marker-labels",
+        ".leg-flow",
+        ".leg-target",
+        'event_type === "bloom"',
+    ):
+        assert token in JS, f"panel JS missing {token}"
     assert "non-scaling-stroke" in JS
 
     assert "cdn.jsdelivr.net" not in JS
