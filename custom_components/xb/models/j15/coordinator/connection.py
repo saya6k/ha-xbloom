@@ -46,6 +46,7 @@ from .constants import (
     _RAW_TO_WEIGHT_UNIT,
     _RECONNECT_BACKOFF_BASE_S,
     _RECONNECT_BACKOFF_MAX_S,
+    _TELEMETRY_REFRESH_INTERVAL_S,
     _WAKE_RETRY_DELAY_S,
     _WAKE_RETRY_MAX_ATTEMPTS,
     _WAKE_WAIT_S,
@@ -83,6 +84,53 @@ _SETTINGS_PAGE_SETTLE_S = 2.5
 
 class ConnectionMixin:
     """Connect/disconnect, reconnect supervisor, mode switching, unit sync."""
+
+    # Class defaults so lightweight object.__new__ test harnesses work.
+    _status_refresh_handle: asyncio.TimerHandle | None = None
+    _status_refresh_task: asyncio.Task | None = None
+    _status_refresh_rerun: bool = False
+
+    def _cancel_status_refresh(self) -> None:
+        if self._status_refresh_handle is not None:
+            self._status_refresh_handle.cancel()
+            self._status_refresh_handle = None
+        self._status_refresh_rerun = False
+
+    def _schedule_status_refresh(self, immediate: bool) -> None:
+        """Coalesce high-rate telemetry refreshes; run urgent ones at once.
+
+        Must be called on the event-loop thread (dispatched via
+        ``loop.call_soon_threadsafe`` from the BLE notification callback).
+        """
+        if not self.hass:
+            return
+        if immediate:
+            self._cancel_status_refresh()
+            self._fire_status_refresh()
+            return
+        if self._status_refresh_handle is None:
+            self._status_refresh_handle = self.hass.loop.call_later(
+                _TELEMETRY_REFRESH_INTERVAL_S, self._fire_status_refresh
+            )
+
+    def _fire_status_refresh(self) -> None:
+        self._status_refresh_handle = None
+        if not self.hass or not self.client or not self.client.is_connected:
+            return
+        if self._status_refresh_task and not self._status_refresh_task.done():
+            self._status_refresh_rerun = True
+            return
+        self._status_refresh_rerun = False
+        task = self.hass.async_create_task(self.async_refresh())
+        self._status_refresh_task = task
+        task.add_done_callback(self._on_status_refresh_done)
+
+    def _on_status_refresh_done(self, task: asyncio.Task) -> None:
+        if self._status_refresh_task is task:
+            self._status_refresh_task = None
+        if self._status_refresh_rerun:
+            self._status_refresh_rerun = False
+            self._fire_status_refresh()
 
     # ------------------------------------------------------------------
     # Connection management
@@ -349,10 +397,10 @@ class ConnectionMixin:
                 client._cleanup_on_disconnect = False
 
                 # Propagate BLE notifications → coordinator refresh
-                def _on_status(_status: DeviceStatus) -> None:
+                def _on_status(_status: DeviceStatus, immediate: bool) -> None:
                     if self.hass:
                         self.hass.loop.call_soon_threadsafe(
-                            lambda: self.hass.async_create_task(self.async_refresh())
+                            self._schedule_status_refresh, immediate
                         )
 
                 client.on_status_update(_on_status)
@@ -421,6 +469,7 @@ class ConnectionMixin:
     async def async_disconnect(self) -> None:
         """Disconnect from the BLE device."""
         self._manual_disconnect = True
+        self._cancel_status_refresh()
         if self._machine_info_task and not self._machine_info_task.done():
             self._machine_info_task.cancel()
         self._machine_info_task = None
@@ -466,6 +515,7 @@ class ConnectionMixin:
             "XBloom BLE link dropped unexpectedly — the reconnect supervisor "
             "will pick it up on the next poll tick"
         )
+        self._cancel_status_refresh()
         if self._machine_info_task and not self._machine_info_task.done():
             self._machine_info_task.cancel()
         self._machine_info_task = None

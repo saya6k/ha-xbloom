@@ -41,7 +41,7 @@ from .models import DeviceState, DeviceStatus
 _LOGGER = logging.getLogger(__name__)
 
 EventCallback = Callable[[str, str, dict], None]
-StatusCallback = Callable[[DeviceStatus], None]
+StatusCallback = Callable[[DeviceStatus, bool], None]
 
 # Per-command ACK timeout, matching the official app's
 # AppBleManager.DefaultTimeOut (1500 ms). Steps that legitimately take
@@ -746,15 +746,23 @@ class XBloomClient:
         # Recover MachineInfo even if the length-bounded framing loop
         # would discard the frame. Run before the framing loop so a
         # successful manual extract beats a bogus parse warning.
-        if not self._status.serial_number:
+        had_serial = bool(self._status.serial_number)
+        if not had_serial:
             self._scan_for_machine_info(raw)
+        has_frame = not had_serial and bool(self._status.serial_number)
+        has_urgent = has_frame
         self._scan_for_advanced_settings(raw)
         self._scan_for_alarm_frame(raw)
         for frame in iter_frames(raw):
             # Per frame, not per notification: an 8023 behind another
             # frame was missed (live 2026-10-28, 0x22 lost after confirm).
             self._scan_for_status_frame(frame)
-            self._parse_response(frame)
+            cmd = self._parse_response(frame)
+            has_frame = True
+            if cmd not in _HIGH_RATE_TELEMETRY_CMDS:
+                has_urgent = True
+        if has_frame:
+            self._notify_status(immediate=has_urgent)
 
     def _scan_for_status_frame(self, raw: bytes) -> None:
         """Track ``self._status.raw_state_label`` — see ``_RAW_STATE_LABEL_MAP``.
@@ -970,7 +978,14 @@ class XBloomClient:
                 )
             return
 
-    def _parse_response(self, frame: bytes) -> None:
+    def _notify_status(self, *, immediate: bool) -> None:
+        for callback in self._status_callbacks:
+            try:
+                callback(self._status, immediate)
+            except Exception as exc:
+                _LOGGER.error("Callback error: %s", exc)
+
+    def _parse_response(self, frame: bytes) -> int:
         cmd = frame_command(frame)
         _LOGGER.log(
             logging.DEBUG if cmd in _HIGH_RATE_TELEMETRY_CMDS else logging.INFO,
@@ -986,11 +1001,7 @@ class XBloomClient:
                 self._handle_response(response, frame)
             except Exception as exc:
                 _LOGGER.error("Error handling response %s: %s", cmd, exc)
-        for callback in self._status_callbacks:
-            try:
-                callback(self._status)
-            except Exception as exc:
-                _LOGGER.error("Callback error: %s", exc)
+        return cmd
 
     def _handle_response(self, response: Response, data: bytes) -> None:
         payload = frame_payload(data)
